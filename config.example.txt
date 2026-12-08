@@ -1,24 +1,24 @@
-# ===================== C and Q — настройки =====================
-# Этот файл можно править Блокнотом. Строки с # — комментарии.
-# После изменений перезапустите start-llama.bat / start-room.bat.
+# ===================== C and Q settings =====================
+# Edit this file in Notepad. Lines starting with # are comments.
+# Restart start-llama.bat / start-room.bat after changes.
 
-# Путь к файлу модели .gguf. Если модель разбита на части — к первой (...-00001-of-0000N.gguf).
-# setup.bat заполняет его сам. Сменить модель: запустите change-model.bat или впишите путь здесь.
+# Path to the .gguf model. If the model is split into parts, use the first one (...-00001-of-0000N.gguf).
+# setup.bat fills this in. To change the model, run change-model.bat or edit the path here.
 MODEL=
 
-# Сколько слоёв MoE держать в оперативной памяти вместо видеопамяти. Больше — меньше VRAM, чуть медленнее.
-# Для Qwen4-35B-A3B: 8 ГБ VRAM — 28 | 12 ГБ — 18 | 16 ГБ — 10 | 24 ГБ и больше — 0. Для обычных (не MoE) моделей — 0.
-# Ошибка нехватки памяти при запуске — увеличьте. Много свободной VRAM — уменьшите.
+# MoE layers kept in system RAM instead of VRAM. Higher = less VRAM, slightly slower.
+# For Qwen4-35B-A3B: 8 GB VRAM - 28 | 12 GB - 18 | 16 GB - 10 | 24 GB or more - 0. For regular (non-MoE) models - 0.
+# Out-of-memory error at start: increase it. Lots of free VRAM: decrease it.
 N_CPU_MOE=28
 
-# Контекст в токенах. 16384 — с запасом для плагинов, памяти и файлов проекта. Не хватает VRAM — 8192.
+# Context size in tokens. 16384 leaves room for plugins, memory and project files. Not enough VRAM: 8192.
 CTX=16384
 
-# Потоки процессора (пусто — половина ядер).
+# CPU threads (empty = half of the cores).
 THREADS=
 
 LLAMA_PORT=8080
 ROOM_PORT=8765
 
-# Дополнительные флаги llama-server, если нужны.
+# Extra llama-server flags, if needed.
 EXTRA=

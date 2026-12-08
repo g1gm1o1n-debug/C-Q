@@ -1137,7 +1137,7 @@ def _kill_with_room(proc) -> None:
             _win_job = job
         k32.AssignProcessToJobObject(wintypes.HANDLE(_win_job), wintypes.HANDLE(int(proc._handle)))
     except Exception as e:  # noqa: BLE001 — без этого всё работает, просто процессы могут пережить Комнату
-        print("Не удалось привязать плагин к Комнате:", e, file=sys.stderr)
+        print("Could not tie the plugin to the Room process:", e, file=sys.stderr)
 
 
 class StdioMCP:
@@ -1646,7 +1646,7 @@ def run_scheduler() -> None:
                     _task_update(t["id"], last_status="ошибка: " + str(e))
             first = False
         except Exception as e:  # noqa: BLE001 — планировщик не должен падать
-            print("Планировщик:", e, file=sys.stderr)
+            print("Scheduler:", e, file=sys.stderr)
         time.sleep(20)
 
 
@@ -2765,8 +2765,8 @@ def run_web() -> None:
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", port), RoomHandler)
     except OSError:
-        sys.exit(f"Порт {port} занят: Комната уже запущена в другом окне или порт занят другой программой. "
-                 f"Откройте http://127.0.0.1:{port} или задайте другой порт: ROOM_PORT=8766.")
+        sys.exit(f"Port {port} is busy: the Room is already running in another window, or another program uses it. "
+                 f"Open http://127.0.0.1:{port} or set another ROOM_PORT in config.txt.")
     data_dir().mkdir(parents=True, exist_ok=True)
     (data_dir() / "internal.token").write_text(os.urandom(16).hex(), encoding="utf-8")
     PLUGINS.activate()
@@ -2774,10 +2774,10 @@ def run_web() -> None:
     if os.environ.get("ROOM_OPEN") == "1":
         import webbrowser
         threading.Timer(1.0, lambda: webbrowser.open(f"http://127.0.0.1:{port}")).start()
-    print(f"Комната: http://127.0.0.1:{port}  (Ctrl+C чтобы остановить)", file=sys.stderr)
-    print(f"Local (llama-server): {llama_url()}  | Claude по API: "
-          f"{'включён, ' + claude_model() if claude_api_key() else 'выключен'}", file=sys.stderr)
-    print(f"Журнал: {room_file()}", file=sys.stderr)
+    print(f"Room: http://127.0.0.1:{port}  (Ctrl+C to stop)", file=sys.stderr)
+    print(f"Local model (llama-server): {llama_url()}  | Claude via API: "
+          f"{'on, ' + claude_model() if claude_api_key() else 'off'}", file=sys.stderr)
+    print(f"Data: {data_dir()}", file=sys.stderr)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
@@ -2905,16 +2905,16 @@ def run_mcp() -> None:
 
 def run_check() -> int:
     print(f"LLAMA_URL      : {llama_url()}")
-    print(f"Журнал комнаты : {room_file()}")
-    print(f"Веб-комната    : http://127.0.0.1:{room_port()}")
-    print(f"Claude по API  : {'включён (' + claude_model() + ')' if claude_api_key() else 'выключен (нет ANTHROPIC_API_KEY)'}")
+    print(f"Data folder    : {data_dir()}")
+    print(f"Room           : http://127.0.0.1:{room_port()}")
+    print(f"Claude via API : {'on (' + claude_model() + ')' if claude_api_key() else 'off (no ANTHROPIC_API_KEY, optional)'}")
     ok = local_ok()
-    print(f"llama-server   : {'отвечает' if ok else 'НЕ отвечает'}")
+    print(f"llama-server   : {'running' if ok else 'NOT responding (run start-llama.bat)'}")
     try:
         import mcp  # noqa: F401
-        print("пакет mcp      : установлен")
+        print("mcp package    : installed")
     except ImportError:
-        print("пакет mcp      : НЕ установлен — нужен для Claude Desktop: pip install -r requirements.txt")
+        print("mcp package    : NOT installed (needed for Claude Desktop) — run setup.bat")
         ok = False
     found = []
     for c in claude_config_paths():
@@ -2922,8 +2922,8 @@ def run_check() -> int:
             if c.exists() and SERVER_NAME in (json.loads(c.read_text(encoding="utf-8-sig") or "{}").get("mcpServers") or {}):
                 found.append(str(c))
         except (OSError, ValueError, AttributeError):
-            print(f"Claude Desktop : файл {c} повреждён")
-    print(f"Claude Desktop : {'подключён (' + found[0] + ')' if found else 'не подключён — запустите setup'}")
+            print(f"Claude Desktop : config file {c} is damaged")
+    print(f"Claude Desktop : {'connected (' + found[0] + ')' if found else 'NOT connected — run setup.bat'}")
     return 0 if ok else 1
 
 
@@ -2966,16 +2966,16 @@ def run_install(remove: bool = False) -> int:
     existing = [c for c in paths if c.exists()]
     targets = existing or ([] if remove else [paths[0]])
     if not targets:
-        print("Конфиг Claude Desktop не найден — удалять нечего.")
+        print("Claude Desktop config not found, nothing to remove.")
         return 0
     rc = 0
     for cfg in targets:
         try:
             data = json.loads(cfg.read_text(encoding="utf-8-sig")) if cfg.exists() else {}
             if not isinstance(data, dict):
-                raise ValueError("в файле не объект JSON")
+                raise ValueError("not a JSON object")
         except (OSError, ValueError) as e:
-            print(f"ПРОПУЩЕН {cfg}: файл повреждён ({e}). Исправьте его или удалите, затем повторите.")
+            print(f"SKIPPED {cfg}: the file is damaged ({e}). Fix or delete it, then run setup again.")
             rc = 1
             continue
         servers = data.get("mcpServers")
@@ -2984,7 +2984,7 @@ def run_install(remove: bool = False) -> int:
         bad = [k for k, v in servers.items() if not isinstance(v, dict) or (not v.get("command") and not v.get("url"))]
         if remove:
             if SERVER_NAME not in servers:
-                print(f"Нет записи в {cfg}")
+                print(f"Not present in {cfg}")
                 continue
             servers.pop(SERVER_NAME)
         else:
@@ -2999,15 +2999,15 @@ def run_install(remove: bool = False) -> int:
             tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
             os.replace(tmp, cfg)
         except OSError as e:
-            print(f"Не удалось записать {cfg}: {e}")
+            print(f"Could not write {cfg}: {e}")
             rc = 1
             continue
-        print(("Удалено из " if remove else "Подключено: ") + str(cfg))
+        print(("Removed from " if remove else "Connected: ") + str(cfg))
         if bad and not remove:
-            print("  Внимание: в этом файле есть сломанные записи MCP (" + ", ".join(bad) +
-                  "). Claude Desktop будет на них ругаться — исправьте или удалите их.")
+            print("  Warning: this file has broken MCP entries (" + ", ".join(bad) +
+                  "). Claude Desktop will complain about them — fix or remove them.")
     if not remove and rc == 0:
-        print("\nГотово. Полностью закройте Claude Desktop (в трее → Quit) и откройте снова.")
+        print("\nDone. Fully quit Claude Desktop (tray icon → Quit) and open it again.")
     return rc
 
 
@@ -3050,28 +3050,28 @@ def run_configure(force: bool = False) -> int:
         CONFIG_FILE.write_text(ex.read_text(encoding="utf-8") if ex.exists() else "", encoding="utf-8")
     cur = load_config().get("MODEL", "")
     if cur and Path(cur).is_file() and not force:
-        print(f"Модель: {cur}")
+        print(f"Model: {cur}")
         return 0
-    print("\nНужно указать файл модели (.gguf). Ищу на дисках...")
+    print("\nChoose the model file (.gguf). Searching your drives...")
     found = _find_gguf()
     for i, p in enumerate(found, 1):
-        print(f"  {i}. {p}  ({p.stat().st_size / 1e9:.1f} ГБ)")
-    print("\nВведите номер из списка или перетащите файл модели в это окно и нажмите Enter.")
-    print("Если модель разбита на части, берите первую (...-00001-of-0000N.gguf).")
+        print(f"  {i}. {p}  ({p.stat().st_size / 1e9:.1f} GB)")
+    print("\nType a number from the list, or drag the model file into this window, then press Enter.")
+    print("If the model is split into parts, pick the first one (...-00001-of-0000N.gguf).")
     while True:
         try:
             ans = input("> ").strip().strip('"').strip("'").strip()
         except EOFError:
             return 1
         if not ans:
-            print("Пропущено. Путь можно вписать позже в config.txt (строка MODEL=).")
+            print("Skipped. You can set it later in config.txt (MODEL=) or with change-model.bat.")
             return 1
         if ans.isdigit() and 1 <= int(ans) <= len(found):
             path = found[int(ans) - 1]
         else:
             path = Path(os.path.expandvars(os.path.expanduser(ans)))
         if not path.is_file() or path.suffix.lower() != ".gguf":
-            print("Это не файл .gguf, попробуйте ещё раз.")
+            print("That is not a .gguf file, try again.")
             continue
         m = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", path.name, re.I)
         if m and m.group(1) != "00001":
@@ -3079,7 +3079,7 @@ def run_configure(force: bool = False) -> int:
             if first.is_file():
                 path = first
         set_config_value("MODEL", str(path))
-        print(f"Сохранено в config.txt: MODEL={path}")
+        print(f"Saved to config.txt: MODEL={path}")
         return 0
 
 
@@ -3088,15 +3088,15 @@ def run_llama() -> int:
     cfg = load_config()
     if not cfg.get("MODEL") or not Path(cfg["MODEL"]).is_file():
         if cfg.get("MODEL"):
-            print(f"Модель не найдена: {cfg['MODEL']}")
+            print(f"Model not found: {cfg['MODEL']}")
         if run_configure(force=True) != 0:
             return 1
         cfg = load_config()
     exe = shutil.which("llama-server")
     if not exe:
-        print("llama-server не найден. Установите llama.cpp: "
+        print("llama-server not found. Install llama.cpp: "
               + ("winget install llama.cpp" if sys.platform == "win32" else "brew install llama.cpp")
-              + " — и откройте новое окно.")
+              + " — then open a new window.")
         return 1
     threads = cfg.get("THREADS") or str(max(1, (os.cpu_count() or 4) // 2))
     cmd = [exe, "-m", cfg["MODEL"], "-ngl", "99", "-np", "1", "-c", cfg.get("CTX") or "16384",
@@ -3105,7 +3105,7 @@ def run_llama() -> int:
         cmd[3:3] = ["--n-cpu-moe", cfg["N_CPU_MOE"]]
     import shlex
     cmd += shlex.split(cfg.get("EXTRA") or "", posix=(sys.platform != "win32"))
-    print("Запуск: " + " ".join(cmd) + "\n", flush=True)
+    print("Starting: " + " ".join(cmd) + "\n", flush=True)
     try:
         return subprocess.call(cmd)
     except KeyboardInterrupt:
@@ -3113,7 +3113,7 @@ def run_llama() -> int:
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description="Мост Claude <-> локальная модель")
+    p = argparse.ArgumentParser(description="C and Q: Claude subscription + local model")
     p.add_argument("mode", choices=("mcp", "web", "check", "install", "uninstall", "configure", "llama"))
     args = p.parse_args()
     if sys.platform == "win32" and args.mode != "mcp" and hasattr(sys.stdin, "reconfigure"):
@@ -3128,7 +3128,7 @@ def main() -> None:
             except (AttributeError, ValueError):
                 pass
     if sys.version_info < (3, 10):
-        sys.exit("Нужен Python 3.10 или новее, у вас " + sys.version.split()[0])
+        sys.exit("Python 3.10 or newer is required, you have " + sys.version.split()[0])
     if args.mode == "mcp":
         run_mcp()
     elif args.mode == "web":
