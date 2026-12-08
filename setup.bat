@@ -2,6 +2,8 @@
 chcp 65001 >nul
 cd /d "%~dp0"
 echo === C and Q: установка ===
+if not exist "%~dp0bridge.py" goto :notunzipped
+if not exist "%~dp0requirements.txt" goto :notunzipped
 call :findpy || goto :eof
 %PY% -c "import sys; sys.exit(0 if sys.version_info>=(3,10) else 1)" || (echo Нужен Python 3.10 или новее: winget install Python.Python.3.12 & pause & exit /b 1)
 echo.
@@ -19,6 +21,18 @@ echo.
 echo Дальше: откройте config.bat и укажите MODEL, затем запустите start-llama.bat и start-room.bat
 pause
 exit /b 0
+
+:notunzipped
+echo.
+echo Рядом с setup.bat нет остальных файлов программы.
+echo Похоже, вы запустили его прямо из ZIP-архива, не распаковав.
+echo.
+echo Нажмите правой кнопкой по архиву - "Извлечь все..." - выберите папку, например C:\c-and-q,
+echo и запустите setup.bat уже из распакованной папки.
+echo.
+echo Сейчас запущено из: %~dp0
+pause
+exit /b 1
 
 :findpy
 set "PY="

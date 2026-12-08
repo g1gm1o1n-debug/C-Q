@@ -1,6 +1,7 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
+if not exist bridge.py (echo Не найден bridge.py. Распакуйте архив целиком: правой кнопкой - "Извлечь все...", и запускайте из распакованной папки.& pause & exit /b 1)
 if not exist config.bat (echo Сначала запустите setup.bat & pause & exit /b 1)
 call config.bat
 if not exist "%MODEL%" (echo Модель не найдена: "%MODEL%"& echo Укажите правильный путь в config.bat ^(переменная MODEL^).& pause & exit /b 1)

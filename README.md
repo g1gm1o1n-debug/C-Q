@@ -61,7 +61,7 @@ hf download unsloth/Qwen4-35B-A3B-GGUF --include "UD-IQ3_XXS/*" --local-dir C:\m
 
 ### 3. Скачайте C and Q и запустите установку
 
-Нажмите **Code → Download ZIP** вверху этой страницы и распакуйте в удобную папку, например `C:\c-and-q`. Или через git:
+Нажмите **Code → Download ZIP** вверху этой страницы и **распакуйте архив целиком** (правой кнопкой → «Извлечь все…»), например в `C:\c-and-q`. Не запускайте файлы прямо из архива. Или через git:
 
 ```powershell
 git clone https://github.com/chotamegapon/c-and-q C:\c-and-q
