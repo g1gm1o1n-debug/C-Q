@@ -3020,15 +3020,21 @@ def _find_gguf() -> list[Path]:
     if sys.platform == "win32":
         for d in "CDEFGH":
             roots += [Path(f"{d}:/models"), Path(f"{d}:/Models"), Path(f"{d}:/llm"), Path(f"{d}:/AI")]
-    found = []
+    found, seen = [], set()
     for r in roots:
         try:
             if not r.is_dir():
                 continue
             for p in r.rglob("*.gguf"):
                 n = p.name.lower()
-                if "mmproj" in n or "imatrix" in n or re.search(r"-0000[2-9]-of-", n):
-                    continue  # не основная часть модели
+                if ("mmproj" in n or "imatrix" in n or "ngram" in n or "engram" in n
+                        or re.search(r"-0000[2-9]-of-", n)
+                        or any(x.lower() in ("ngram", "engram") for x in p.parent.parts[-2:])):
+                    continue  # вспомогательные файлы, а не сама модель
+                key = os.path.normcase(str(p.resolve()))  # на Windows models и Models — одна папка
+                if key in seen:
+                    continue
+                seen.add(key)
                 if p.stat().st_size > 500_000_000:
                     found.append(p)
                 if len(found) >= 20:
