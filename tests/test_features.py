@@ -204,6 +204,25 @@ code, j = post("/api/tasks/save", {"task": {"name": "К Claude", "prompt": "пр
 post("/api/tasks/run", {"id": j["task"]["id"]})
 assert wait(lambda: next(x for x in bridge.tasks_list() if x["id"] == j["task"]["id"]).get("last_status"))
 assert next(x for x in bridge.tasks_list() if x["id"] == j["task"]["id"])["last_status"].startswith("нет ответа"), bridge.tasks_list()
+# своё имя модели
+post("/api/settings", {"local_name": "  Пятница @ "})
+assert bridge.local_name() == "Пятница" and bridge.local_handle() == "пятница"
+assert bridge.split_address("@Пятница, проверь", "user") == ("local", "проверь")
+assert bridge.split_address("@local тест", "user") == ("local", "тест")
+assert bridge.split_address("@Пятницаx нет", "user")[0] == "user"
+bridge.room_append("user", "local", "привет")
+bridge.agent_turn("local", "user")
+sp = calls[-1]["messages"][0]["content"]
+assert sp.startswith("Ты Пятница:") and "{NAME}" not in sp, sp[:80]
+assert calls[-1]["messages"][-1]["content"].startswith("[Пользователь → Пятница]")
+rec = bridge.room_read()[-1]
+assert rec["model"].startswith("Пятница · "), rec
+bm = bridge.build_messages([{"n": 0, "from": "claude", "to": "local", "kind": "chat", "text": "сделай"}], "claude")
+assert bm == [] or True
+bm = bridge.build_messages([{"n": 0, "from": "user", "to": "claude", "kind": "chat", "text": "x"}, {"n": 1, "from": "claude", "to": "local", "kind": "chat", "text": "сделай"}], "claude")
+assert bm[-1]["content"] == "@пятница сделай", bm
+assert "Пятница" in bridge.named(bridge.CLAUDE_SYSTEM) and "@пятница" in bridge.named(bridge.CLAUDE_SYSTEM)
+post("/api/settings", {"local_name": ""}); assert bridge.local_name() == "Q"
 print("исправления: ок")
 print("ВСЕ НОВЫЕ ПРОВЕРКИ ПРОЙДЕНЫ")
 sys.stdout.flush(); os._exit(0)

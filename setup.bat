@@ -3,7 +3,7 @@ chcp 65001 >nul
 cd /d "%~dp0"
 if not exist bridge.py goto :notunzipped
 call _python.bat || exit /b 1
-echo === C and Q: setup ===
+echo === C^&Q: setup ===
 echo.
 echo [1/3] Installing the mcp package...
 %PY% -m pip install --disable-pip-version-check -q -r requirements.txt || (echo Could not install mcp. & pause & exit /b 1)

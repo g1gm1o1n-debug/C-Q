@@ -1,6 +1,6 @@
-# C and Q — your Claude subscription + a local Qwen
+# C&Q — your Claude subscription + a local Qwen
 
-**Claude** from your subscription and **Qwen** running on your own computer work together: they consult each other, hand off tasks, and talk to you in a shared chat. Claude leads and checks; the local model (called Jarvis in the chat) does bulk work for free and privately, and can work with your computer, browser and screen.
+**Claude** from your subscription and **Qwen** running on your own computer work together: they consult each other, hand off tasks, and talk to you in a shared chat. Claude leads and checks; the local model (called **Q** in the chat — you can rename it) does bulk work for free and privately, and can work with your computer, browser and screen.
 
 [Русская версия](README.md)
 
@@ -8,12 +8,12 @@
 
 ## Features
 
-- **Claude ↔ local model bridge** (MCP): Claude Desktop gets tools to ask Jarvis, delegate tasks, read the shared chat and shared memory.
-- **The Room** — a shared chat in the browser (Apple Liquid Glass style) with live streaming answers and tokens/s.
-- **Computer access:** Jarvis lists folders and reads files by itself; it runs commands and changes files only after you press **Run**.
+- **Claude ↔ local model bridge** (MCP): Claude Desktop gets tools to ask Q, delegate tasks, read the shared chat and shared memory.
+- **The Room** — a shared chat in the browser with a glass design with live streaming answers and tokens/s.
+- **Computer access:** Q lists folders and reads files by itself; it runs commands and changes files only after you press **Run**.
 - **Plugins (MCP):** browser (Playwright), screen & mouse (Windows-MCP), web fetch, or any MCP server.
 - **Scheduled tasks**, **projects** with instructions and files, **memory across chats**.
-- Qwen thinking levels (Off / Low / High / Extra High), Claude model picker, themes, wallpapers, Russian and English UI.
+- Qwen thinking levels (Off / Low / High / Extra High), Claude model picker, a custom name for the local model, themes, wallpapers, Russian and English UI.
 
 ## Requirements
 

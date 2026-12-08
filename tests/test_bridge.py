@@ -45,9 +45,9 @@ class FakeLlama(BaseHTTPRequestHandler):
         if "ПОКАЖИ_ПАПКУ" in last:
             reply = "Смотрю.\n```action\n{\"tool\": \"list\", \"path\": \"" + os.environ["BRIDGE_DATA"].replace("\\","/") + "\"}\n```"
         elif "СОЗДАЙ_ФАЙЛ" in last:
-            reply = "Создам файл.\n```action\n{\"tool\": \"write\", \"path\": \"" + os.environ["BRIDGE_DATA"] + "/jarvis.txt\", \"content\": \"привет\"}\n```"
+            reply = "Создам файл.\n```action\n{\"tool\": \"write\", \"path\": \"" + os.environ["BRIDGE_DATA"] + "/model.txt\", \"content\": \"привет\"}\n```"
         elif "КОМАНДА" in last:
-            reply = "```action\n{\"tool\": \"run\", \"cmd\": \"echo from-jarvis\"}\n```"
+            reply = "```action\n{\"tool\": \"run\", \"cmd\": \"echo from-model\"}\n```"
         elif "МУСОР" in last:
             reply = "```action\n{нет json\n```"
         elif "Содержимое" in last or "Команда завершилась" in last or "Записан файл" in last or "отклонил" in last or "Ошибка в блоке" in last:
@@ -113,9 +113,9 @@ msgs = bridge.room_read()
 assert [m["n"] for m in msgs] == [0, 1, 2, 3]
 bm = bridge.build_messages(msgs, "local")
 assert [m["role"] for m in bm] == ["user", "assistant"], bm  # склейка подряд идущих user
-assert "Пользователь → Jarvis" in bm[0]["content"] and "Claude → Jarvis" in bm[0]["content"]
+assert "Пользователь → Q" in bm[0]["content"] and "Claude → Q" in bm[0]["content"]
 assert bm[1]["content"].startswith("@claude ")
-assert bridge.split_address("@Jarvis привет","user")==("local","привет")
+assert bridge.split_address("@Q привет","user")==("local","привет")
 assert bridge.build_messages(msgs, "claude")[0]["role"] == "user"
 try:
     bridge.room_append("hacker", "all", "x"); raise SystemExit("ожидалась ошибка")
@@ -294,7 +294,7 @@ assert [x["kind"] for x in m] == ["chat", "action", "result", "chat"], [(x["from
 assert m[2]["from"] == "system" and m[2]["ref"] == 1 and "Содержимое" in m[2]["text"] and m[3]["text"] == "Готово, вижу результат."
 assert get("/api/messages?after=0")["messages"][1]["status"] == "done"
 reset()
-target = os.path.join(TMP, "jarvis.txt")
+target = os.path.join(TMP, "model.txt")
 bridge.room_append("user", "local", "СОЗДАЙ_ФАЙЛ")
 bridge.run_talk(4)
 m = bridge.room_read()
@@ -319,7 +319,7 @@ assert post("/api/action", {"n": n, "approve": False})[0] == 200
 m = bridge.room_read()
 assert m[n + 1]["kind"] == "note" and m[n + 1]["ref"] == n and "отклонил" in m[n + 1]["text"]
 assert bridge.action_status(m)[n] == "rejected"
-assert "from-jarvis" in bridge.execute_action({"tool": "run", "cmd": "echo from-jarvis"})
+assert "from-model" in bridge.execute_action({"tool": "run", "cmd": "echo from-model"})
 reset()
 bridge.room_append("user", "local", "МУСОР")
 bridge.run_talk(3)
@@ -360,7 +360,7 @@ for _ in range(50):
     if not get("/api/status")["busy"] and len(bridge.room_read()) == 2:
         break
 m = bridge.room_read()
-assert [x["text"] for x in m] == ["новый текст", "local-ответ на: [Пользователь → Jarvis] новый текст"], [x["text"] for x in m]
+assert [x["text"] for x in m] == ["новый текст", "local-ответ на: [Пользователь → Q] новый текст"], [x["text"] for x in m]
 # перегенерация
 assert post("/api/regenerate", {"rounds": 1})[0] == 200
 for _ in range(50):

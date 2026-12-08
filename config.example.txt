@@ -1,4 +1,4 @@
-# ===================== C and Q settings =====================
+# ===================== C&Q settings =====================
 # Edit this file in Notepad. Lines starting with # are comments.
 # Restart start-llama.bat / start-room.bat after changes.
 

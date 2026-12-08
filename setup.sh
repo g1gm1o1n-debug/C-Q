@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# C and Q: setup for macOS / Linux
+# C&Q: setup for macOS / Linux
 set -e
 cd "$(dirname "$0")"
 PY=$(command -v python3 || command -v python || true)
