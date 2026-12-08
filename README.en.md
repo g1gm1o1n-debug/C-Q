@@ -35,8 +35,8 @@ git clone https://github.com/chotamegapon/c-and-q C:\c-and-q
 | 12–16 GB VRAM, 48 GB+ RAM | `UD-Q4_K_XL/*` (~36 GB) |
 | 24 GB+ VRAM, 64 GB RAM | `UD-Q5_K_XL/*` or higher |
 
-1. Run **`setup.bat`**. It installs `mcp`, creates `config.bat` and **connects the bridge to Claude Desktop automatically** (it finds the config, including the Microsoft Store location, backs it up and keeps your other settings).
-2. Edit **`config.bat`**: set `MODEL` to the first model file (`...-00001-of-00002.gguf`), tune `N_CPU_MOE` for your GPU.
+1. Run **`setup.bat`**. It installs `mcp`, **asks for the model** (lists `.gguf` files found on your drives — type a number or drag the file into the window) and **connects the bridge to Claude Desktop automatically** (it finds the config, including the Microsoft Store location, backs it up and keeps your other settings).
+2. Optional: tune **`config.txt`** (opens in Notepad) — mainly `N_CPU_MOE` for your GPU. Change the model with `change-model.bat`.
 3. Run **`start-llama.bat`**, wait for `server is listening`.
 4. Run **`start-room.bat`** — the Room opens at `http://127.0.0.1:8765`.
 5. Fully quit Claude Desktop (tray → Quit) and reopen. Ask: *"Check the connection to the local model and ask its name."*

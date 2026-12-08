@@ -1,5 +1,4 @@
-config.bat
-config.sh
+config.txt
 __pycache__/
 *.pyc
 data/

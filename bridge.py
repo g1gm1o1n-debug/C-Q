@@ -47,8 +47,44 @@ def data_dir() -> Path:
     return old if old.exists() else Path.home() / "c-and-q" / "data"
 
 
+# ---- config.txt рядом с bridge.py (КЛЮЧ=значение, # — комментарий) ----
+
+APP_DIR = Path(__file__).resolve().parent
+CONFIG_FILE = APP_DIR / "config.txt"
+CONFIG_DEFAULTS = {"MODEL": "", "N_CPU_MOE": "28", "CTX": "16384", "THREADS": "", "LLAMA_PORT": "8080",
+                   "ROOM_PORT": "8765", "EXTRA": ""}
+
+
+def load_config() -> dict:
+    cfg = dict(CONFIG_DEFAULTS)
+    try:
+        for line in CONFIG_FILE.read_text(encoding="utf-8-sig").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            v = v.strip()
+            if len(v) > 1 and v[0] == v[-1] and v[0] in "\"'":
+                v = v[1:-1]
+            cfg[k.strip().upper()] = v
+    except OSError:
+        pass
+    return cfg
+
+
+def set_config_value(key: str, value: str) -> None:
+    lines = CONFIG_FILE.read_text(encoding="utf-8-sig").splitlines() if CONFIG_FILE.exists() else []
+    for i, line in enumerate(lines):
+        if line.strip().upper().startswith(key + "="):
+            lines[i] = f"{key}={value}"
+            break
+    else:
+        lines.append(f"{key}={value}")
+    CONFIG_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def llama_url() -> str:
-    return _env("LLAMA_URL", "http://127.0.0.1:8080").rstrip("/")
+    return _env("LLAMA_URL", f"http://127.0.0.1:{load_config().get('LLAMA_PORT') or 8080}").rstrip("/")
 
 
 def local_model() -> str:
@@ -68,7 +104,7 @@ def claude_api_key() -> str:
 
 
 def room_port() -> int:
-    return int(_env("ROOM_PORT", "8765"))
+    return int(_env("ROOM_PORT", load_config().get("ROOM_PORT") or "8765"))
 
 
 class BridgeError(Exception):
@@ -2975,10 +3011,110 @@ def run_install(remove: bool = False) -> int:
     return rc
 
 
+# --------------------------------------------------------------------------
+# Настройка модели и запуск llama-server
+# --------------------------------------------------------------------------
+
+def _find_gguf() -> list[Path]:
+    roots = [Path.home() / "models", Path.home() / "Downloads", Path.home() / "Загрузки"]
+    if sys.platform == "win32":
+        for d in "CDEFGH":
+            roots += [Path(f"{d}:/models"), Path(f"{d}:/Models"), Path(f"{d}:/llm"), Path(f"{d}:/AI")]
+    found = []
+    for r in roots:
+        try:
+            if not r.is_dir():
+                continue
+            for p in r.rglob("*.gguf"):
+                n = p.name.lower()
+                if "mmproj" in n or "imatrix" in n or re.search(r"-0000[2-9]-of-", n):
+                    continue  # не основная часть модели
+                if p.stat().st_size > 500_000_000:
+                    found.append(p)
+                if len(found) >= 20:
+                    return found
+        except OSError:
+            continue
+    return found
+
+
+def run_configure(force: bool = False) -> int:
+    if not CONFIG_FILE.exists():
+        ex = APP_DIR / "config.example.txt"
+        CONFIG_FILE.write_text(ex.read_text(encoding="utf-8") if ex.exists() else "", encoding="utf-8")
+    cur = load_config().get("MODEL", "")
+    if cur and Path(cur).is_file() and not force:
+        print(f"Модель: {cur}")
+        return 0
+    print("\nНужно указать файл модели (.gguf). Ищу на дисках...")
+    found = _find_gguf()
+    for i, p in enumerate(found, 1):
+        print(f"  {i}. {p}  ({p.stat().st_size / 1e9:.1f} ГБ)")
+    print("\nВведите номер из списка или перетащите файл модели в это окно и нажмите Enter.")
+    print("Если модель разбита на части, берите первую (...-00001-of-0000N.gguf).")
+    while True:
+        try:
+            ans = input("> ").strip().strip('"').strip("'").strip()
+        except EOFError:
+            return 1
+        if not ans:
+            print("Пропущено. Путь можно вписать позже в config.txt (строка MODEL=).")
+            return 1
+        if ans.isdigit() and 1 <= int(ans) <= len(found):
+            path = found[int(ans) - 1]
+        else:
+            path = Path(os.path.expandvars(os.path.expanduser(ans)))
+        if not path.is_file() or path.suffix.lower() != ".gguf":
+            print("Это не файл .gguf, попробуйте ещё раз.")
+            continue
+        m = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", path.name, re.I)
+        if m and m.group(1) != "00001":
+            first = path.with_name(path.name[:m.start()] + f"-00001-of-{m.group(2)}.gguf")
+            if first.is_file():
+                path = first
+        set_config_value("MODEL", str(path))
+        print(f"Сохранено в config.txt: MODEL={path}")
+        return 0
+
+
+def run_llama() -> int:
+    import shutil
+    cfg = load_config()
+    if not cfg.get("MODEL") or not Path(cfg["MODEL"]).is_file():
+        if cfg.get("MODEL"):
+            print(f"Модель не найдена: {cfg['MODEL']}")
+        if run_configure(force=True) != 0:
+            return 1
+        cfg = load_config()
+    exe = shutil.which("llama-server")
+    if not exe:
+        print("llama-server не найден. Установите llama.cpp: "
+              + ("winget install llama.cpp" if sys.platform == "win32" else "brew install llama.cpp")
+              + " — и откройте новое окно.")
+        return 1
+    threads = cfg.get("THREADS") or str(max(1, (os.cpu_count() or 4) // 2))
+    cmd = [exe, "-m", cfg["MODEL"], "-ngl", "99", "-np", "1", "-c", cfg.get("CTX") or "16384",
+           "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-t", threads, "--jinja", "--port", cfg.get("LLAMA_PORT") or "8080"]
+    if (cfg.get("N_CPU_MOE") or "0") != "0":
+        cmd[3:3] = ["--n-cpu-moe", cfg["N_CPU_MOE"]]
+    import shlex
+    cmd += shlex.split(cfg.get("EXTRA") or "", posix=(sys.platform != "win32"))
+    print("Запуск: " + " ".join(cmd) + "\n", flush=True)
+    try:
+        return subprocess.call(cmd)
+    except KeyboardInterrupt:
+        return 0
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="Мост Claude <-> локальная модель")
-    p.add_argument("mode", choices=("mcp", "web", "check", "install", "uninstall"))
+    p.add_argument("mode", choices=("mcp", "web", "check", "install", "uninstall", "configure", "llama"))
     args = p.parse_args()
+    if sys.platform == "win32" and args.mode != "mcp" and hasattr(sys.stdin, "reconfigure"):
+        try:
+            sys.stdin.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
     if sys.platform == "win32" and args.mode != "mcp":
         for s in (sys.stdout, sys.stderr):
             try:
@@ -2991,6 +3127,10 @@ def main() -> None:
         run_mcp()
     elif args.mode == "web":
         run_web()
+    elif args.mode == "configure":
+        sys.exit(run_configure(force=True))
+    elif args.mode == "llama":
+        sys.exit(run_llama())
     elif args.mode in ("install", "uninstall"):
         sys.exit(run_install(remove=args.mode == "uninstall"))
     else:
