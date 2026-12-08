@@ -28,6 +28,10 @@ threading.Thread(target=web.serve_forever, daemon=True).start()
 (bridge.data_dir() / "internal.token").write_text("tok", encoding="utf-8")
 bridge.PLUGINS.activate()
 B = "http://127.0.0.1:18865"
+def bridge_cfg_env(pid):
+    return json.load(open(os.path.join(TMP, "plugins.json"), encoding="utf-8"))[pid]["env"]
+
+
 def get(p): return json.loads(urllib.request.urlopen(B + p).read())
 def post(p, o, h=None):
     req = urllib.request.Request(B + p, json.dumps(o).encode(), {"Content-Type": "application/json", **(h or {})})
@@ -49,6 +53,24 @@ pl = get("/api/plugins")["plugins"][0]
 tools = {t["name"]: t for t in pl["tools"]}
 assert tools["look"]["ro"] and not tools["poke"]["ro"] and tools["poke"]["required"] == ["target"], tools
 assert pl["found"] and "browser" in get("/api/plugins")["catalog"]
+# библиотека плагинов: категории, поля, ошибки
+lib = get("/api/plugins")
+assert len(lib["catalog"]) >= 20 and "web" in lib["categories"] and set(lib["have"]) == {"node", "uv"}
+code, j = post("/api/plugins/add", {"preset": "git", "values": {}})
+assert code == 400 and "Папка репозитория" in j["error"], (code, j)
+code, j = post("/api/plugins/add", {"preset": "git", "values": {"repo": TMP}})
+assert code == 200, j
+g = [p for p in get("/api/plugins")["plugins"] if p["id"] == "git"][0]
+assert g["args"] == ["mcp-server-git", "--repository", TMP], g["args"]
+code, j = post("/api/plugins/add", {"preset": "brave", "values": {"BRAVE_API_KEY": "k"}})
+assert code == 200 and bridge_cfg_env("brave") == {"BRAVE_API_KEY": "k"}
+code, j = post("/api/plugins/add", {"preset": "desktop"})
+assert [p for p in get("/api/plugins")["plugins"] if p["id"] == "desktop"][0]["confirm"] == "all"
+for pid in ("git", "brave", "desktop"):
+    post("/api/plugins/delete", {"id": pid})
+code, j = post("/api/plugins/prereq", {"need": "nope"})
+assert code == 400
+print("библиотека плагинов: ок")
 pp = bridge.plugins_prompt()
 assert "[demo] look(query)" in pp and "poke(target, force?)" in pp, pp
 # read-only — сразу

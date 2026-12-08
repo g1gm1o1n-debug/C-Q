@@ -1,0 +1,212 @@
+{
+  "categories": {
+    "web": {"name": "Поиск и интернет", "name_en": "Search & web"},
+    "control": {"name": "Браузер и экран", "name_en": "Browser & screen"},
+    "files": {"name": "Файлы и документы", "name_en": "Files & documents"},
+    "knowledge": {"name": "Знания", "name_en": "Knowledge"},
+    "dev": {"name": "Разработка", "name_en": "Development"},
+    "apps": {"name": "Приложения и утилиты", "name_en": "Apps & utilities"}
+  },
+  "plugins": {
+    "ddg": {
+      "cat": "web", "top": true,
+      "name": "Поиск DuckDuckGo", "name_en": "DuckDuckGo search",
+      "desc": "Ищет в интернете и читает найденные страницы. Без ключей и регистрации.",
+      "desc_en": "Searches the web and reads the pages it finds. No keys or sign-up.",
+      "command": "uvx", "args": ["duckduckgo-mcp-server"], "needs": "uv",
+      "home": "https://github.com/nickclyde/duckduckgo-mcp-server"
+    },
+    "fetch": {
+      "cat": "web",
+      "name": "Загрузка страниц", "name_en": "Web fetch",
+      "desc": "Скачивает страницу по адресу и отдаёт текст, без запуска браузера. Официальный плагин MCP.",
+      "desc_en": "Downloads a page by URL and returns its text without a browser. Official MCP plugin.",
+      "command": "uvx", "args": ["mcp-server-fetch"], "needs": "uv",
+      "home": "https://github.com/modelcontextprotocol/servers/tree/main/src/fetch"
+    },
+    "brave": {
+      "cat": "web",
+      "name": "Поиск Brave", "name_en": "Brave Search",
+      "desc": "Поиск по интернету, новостям, картинкам и видео через Brave. Нужен ключ, есть бесплатный тариф.",
+      "desc_en": "Web, news, image and video search through Brave. Needs a key; there is a free tier.",
+      "command": "npx", "args": ["-y", "@brave/brave-search-mcp-server"], "needs": "node",
+      "fields": [{"key": "BRAVE_API_KEY", "to": "env", "kind": "secret", "required": true,
+                  "label": "Ключ Brave Search API", "label_en": "Brave Search API key",
+                  "link": "https://brave.com/search/api/"}],
+      "home": "https://github.com/brave/brave-search-mcp-server"
+    },
+    "tavily": {
+      "cat": "web",
+      "name": "Поиск Tavily", "name_en": "Tavily search",
+      "desc": "Поиск, сделанный для ИИ: сразу отдаёт выжимку с найденных страниц. Нужен ключ, есть бесплатный тариф.",
+      "desc_en": "Search built for AI: returns a digest of the pages it finds. Needs a key; there is a free tier.",
+      "command": "npx", "args": ["-y", "tavily-mcp@latest"], "needs": "node",
+      "fields": [{"key": "TAVILY_API_KEY", "to": "env", "kind": "secret", "required": true,
+                  "label": "Ключ Tavily", "label_en": "Tavily API key", "link": "https://app.tavily.com"}],
+      "home": "https://github.com/tavily-ai/tavily-mcp"
+    },
+    "firecrawl": {
+      "cat": "web",
+      "name": "Firecrawl", "name_en": "Firecrawl",
+      "desc": "Обходит сайты целиком и превращает страницы в чистый текст. Нужен ключ, есть бесплатный тариф.",
+      "desc_en": "Crawls whole sites and turns pages into clean text. Needs a key; there is a free tier.",
+      "command": "npx", "args": ["-y", "firecrawl-mcp"], "needs": "node", "heavy": true,
+      "fields": [{"key": "FIRECRAWL_API_KEY", "to": "env", "kind": "secret", "required": true,
+                  "label": "Ключ Firecrawl", "label_en": "Firecrawl API key", "link": "https://www.firecrawl.dev/app/api-keys"}],
+      "home": "https://github.com/firecrawl/firecrawl-mcp-server"
+    },
+    "browser": {
+      "cat": "control", "top": true, "heavy": true,
+      "name": "Браузер", "name_en": "Browser",
+      "desc": "Открывает сайты в отдельном окне браузера, читает страницы, нажимает кнопки и заполняет формы. Playwright от Microsoft.",
+      "desc_en": "Opens sites in a separate browser window, reads pages, clicks and fills forms. Microsoft Playwright.",
+      "command": "npx", "args": ["-y", "@playwright/mcp@latest"], "args_win32": ["--browser", "msedge"], "needs": "node",
+      "home": "https://github.com/microsoft/playwright-mcp"
+    },
+    "windows": {
+      "cat": "control", "os": ["win32"], "heavy": true,
+      "name": "Экран и Windows", "name_en": "Screen & Windows",
+      "desc": "Видит, что на экране, двигает мышь, нажимает, печатает и запускает программы. Работает вашим курсором: в Windows он один.",
+      "desc_en": "Sees what is on screen, moves the mouse, clicks, types and launches apps. Uses your cursor: Windows has only one.",
+      "command": "uvx", "args": ["windows-mcp", "serve"], "needs": "uv",
+      "home": "https://github.com/CursorTouch/Windows-MCP"
+    },
+    "chromedev": {
+      "cat": "control", "heavy": true,
+      "name": "Chrome DevTools", "name_en": "Chrome DevTools",
+      "desc": "Управляет Google Chrome через инструменты разработчика: страницы, консоль, сеть, скорость загрузки. Нужен установленный Chrome.",
+      "desc_en": "Drives Google Chrome through its developer tools: pages, console, network, performance. Needs Chrome installed.",
+      "command": "npx", "args": ["-y", "chrome-devtools-mcp@latest"], "needs": "node",
+      "home": "https://github.com/ChromeDevTools/chrome-devtools-mcp"
+    },
+    "markitdown": {
+      "cat": "files", "top": true,
+      "name": "Чтение документов", "name_en": "Document reader",
+      "desc": "Превращает PDF, Word, Excel, PowerPoint и картинки в текст, который модель может прочитать. MarkItDown от Microsoft.",
+      "desc_en": "Turns PDF, Word, Excel, PowerPoint and images into text the model can read. Microsoft MarkItDown.",
+      "command": "uvx", "args": ["markitdown-mcp"], "needs": "uv",
+      "home": "https://github.com/microsoft/markitdown/tree/main/packages/markitdown-mcp"
+    },
+    "filesystem": {
+      "cat": "files",
+      "name": "Папка с файлами", "name_en": "File folder",
+      "desc": "Даёт модели одну выбранную папку: искать, читать, создавать и переносить файлы. За её пределы не выходит.",
+      "desc_en": "Gives the model one chosen folder: search, read, create and move files. It can't go outside it.",
+      "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "{dir}"], "needs": "node",
+      "fields": [{"key": "dir", "to": "arg", "kind": "path", "required": true,
+                  "label": "Папка", "label_en": "Folder", "placeholder": "C:\\Users\\me\\Documents"}],
+      "home": "https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem"
+    },
+    "excel": {
+      "cat": "files",
+      "name": "Excel", "name_en": "Excel",
+      "desc": "Читает и правит таблицы Excel: листы, ячейки, формулы, оформление.",
+      "desc_en": "Reads and edits Excel workbooks: sheets, cells, formulas, formatting.",
+      "command": "npx", "args": ["--yes", "@negokaz/excel-mcp-server"], "needs": "node",
+      "home": "https://github.com/negokaz/excel-mcp-server"
+    },
+    "desktop": {
+      "cat": "files", "heavy": true,
+      "name": "Desktop Commander", "name_en": "Desktop Commander",
+      "desc": "Терминал, процессы и точечная правка файлов. Мощный: включайте подтверждение всех действий.",
+      "desc_en": "Terminal, processes and precise file edits. Powerful: turn on approval for all actions.",
+      "command": "npx", "args": ["-y", "@wonderwhy-er/desktop-commander"], "needs": "node", "confirm": "all",
+      "home": "https://github.com/wonderwhy-er/DesktopCommanderMCP"
+    },
+    "wikipedia": {
+      "cat": "knowledge", "top": true,
+      "name": "Википедия", "name_en": "Wikipedia",
+      "desc": "Ищет и читает статьи Википедии. Помогает маленькой модели не выдумывать факты.",
+      "desc_en": "Searches and reads Wikipedia articles. Helps a small model not to make facts up.",
+      "command": "uvx", "args": ["wikipedia-mcp"], "needs": "uv",
+      "home": "https://github.com/Rudra-ravi/wikipedia-mcp"
+    },
+    "arxiv": {
+      "cat": "knowledge",
+      "name": "arXiv", "name_en": "arXiv",
+      "desc": "Ищет научные статьи на arXiv, скачивает и читает их.",
+      "desc_en": "Searches scientific papers on arXiv, downloads and reads them.",
+      "command": "uvx", "args": ["arxiv-mcp-server"], "needs": "uv",
+      "home": "https://github.com/blazickjp/arxiv-mcp-server"
+    },
+    "youtube": {
+      "cat": "knowledge",
+      "name": "Субтитры YouTube", "name_en": "YouTube transcripts",
+      "desc": "Достаёт текст из видео на YouTube, чтобы пересказать или найти нужный момент.",
+      "desc_en": "Gets the transcript of a YouTube video to summarize it or find a moment.",
+      "command": "npx", "args": ["-y", "@kimtaeyoon83/mcp-server-youtube-transcript"], "needs": "node",
+      "home": "https://github.com/kimtaeyoon83/mcp-server-youtube-transcript"
+    },
+    "context7": {
+      "cat": "dev",
+      "name": "Context7", "name_en": "Context7",
+      "desc": "Свежая документация библиотек и фреймворков, чтобы код писался по текущей версии. Ключ не обязателен.",
+      "desc_en": "Up-to-date docs for libraries and frameworks, so code matches the current version. A key is optional.",
+      "command": "npx", "args": ["-y", "@upstash/context7-mcp"], "needs": "node",
+      "fields": [{"key": "apikey", "to": "arg", "flag": "--api-key", "kind": "secret", "required": false,
+                  "label": "Ключ Context7 (необязательно)", "label_en": "Context7 key (optional)",
+                  "link": "https://context7.com/dashboard"}],
+      "home": "https://github.com/upstash/context7"
+    },
+    "git": {
+      "cat": "dev",
+      "name": "Git", "name_en": "Git",
+      "desc": "Смотрит историю, изменения и ветки репозитория, делает коммиты. Официальный плагин MCP.",
+      "desc_en": "Reads a repository's history, diffs and branches, and makes commits. Official MCP plugin.",
+      "command": "uvx", "args": ["mcp-server-git", "--repository", "{repo}"], "needs": "uv",
+      "fields": [{"key": "repo", "to": "arg", "kind": "path", "required": true,
+                  "label": "Папка репозитория", "label_en": "Repository folder", "placeholder": "C:\\projects\\my-app"}],
+      "home": "https://github.com/modelcontextprotocol/servers/tree/main/src/git"
+    },
+    "sqlite": {
+      "cat": "dev",
+      "name": "SQLite", "name_en": "SQLite",
+      "desc": "Выполняет SQL-запросы к базе SQLite и строит по ней выводы.",
+      "desc_en": "Runs SQL queries on an SQLite database and draws conclusions from it.",
+      "command": "uvx", "args": ["mcp-server-sqlite", "--db-path", "{db}"], "needs": "uv",
+      "fields": [{"key": "db", "to": "arg", "kind": "file", "required": true,
+                  "label": "Файл базы", "label_en": "Database file", "placeholder": "C:\\data\\app.db"}],
+      "home": "https://pypi.org/project/mcp-server-sqlite/"
+    },
+    "calc": {
+      "cat": "apps", "top": true,
+      "name": "Калькулятор", "name_en": "Calculator",
+      "desc": "Точно считает выражения. Маленькие модели часто ошибаются в арифметике, с ним нет.",
+      "desc_en": "Evaluates expressions exactly. Small models often get arithmetic wrong; with this they don't.",
+      "command": "uvx", "args": ["mcp-server-calculator"], "needs": "uv",
+      "home": "https://github.com/githejie/mcp-server-calculator"
+    },
+    "time": {
+      "cat": "apps",
+      "name": "Время и часовые пояса", "name_en": "Time & time zones",
+      "desc": "Текущее время в любом городе и перевод между часовыми поясами. Официальный плагин MCP.",
+      "desc_en": "Current time anywhere and conversion between time zones. Official MCP plugin.",
+      "command": "uvx", "args": ["mcp-server-time"], "needs": "uv",
+      "home": "https://github.com/modelcontextprotocol/servers/tree/main/src/time"
+    },
+    "notion": {
+      "cat": "apps", "heavy": true,
+      "name": "Notion", "name_en": "Notion",
+      "desc": "Ищет, читает и правит страницы и базы Notion. Нужен токен внутренней интеграции.",
+      "desc_en": "Searches, reads and edits Notion pages and databases. Needs an internal integration token.",
+      "command": "npx", "args": ["-y", "@notionhq/notion-mcp-server"], "needs": "node",
+      "fields": [{"key": "NOTION_TOKEN", "to": "env", "kind": "secret", "required": true,
+                  "label": "Токен интеграции Notion", "label_en": "Notion integration token",
+                  "link": "https://www.notion.so/profile/integrations"}],
+      "home": "https://github.com/makenotion/notion-mcp-server"
+    },
+    "obsidian": {
+      "cat": "apps",
+      "name": "Obsidian", "name_en": "Obsidian",
+      "desc": "Читает и пишет заметки в Obsidian. Нужен плагин Local REST API в самом Obsidian.",
+      "desc_en": "Reads and writes Obsidian notes. Needs the Local REST API plugin in Obsidian itself.",
+      "command": "uvx", "args": ["mcp-obsidian"], "needs": "uv",
+      "fields": [{"key": "OBSIDIAN_API_KEY", "to": "env", "kind": "secret", "required": true,
+                  "label": "Ключ Local REST API", "label_en": "Local REST API key",
+                  "link": "https://github.com/coddingtonbear/obsidian-local-rest-api"},
+                 {"key": "OBSIDIAN_HOST", "to": "env", "kind": "text", "required": false, "default": "127.0.0.1",
+                  "label": "Адрес", "label_en": "Host"}],
+      "home": "https://github.com/MarkusPfundstein/mcp-obsidian"
+    }
+  }
+}

@@ -11,7 +11,7 @@
 - **Claude ↔ local model bridge** (MCP): Claude Desktop gets tools to ask Q, delegate tasks, read the shared chat and shared memory.
 - **The Room** — a shared chat in the browser with a glass design with live streaming answers and tokens/s.
 - **Computer access:** Q lists folders and reads files by itself; it runs commands and changes files only after you press **Run**.
-- **Plugins (MCP):** browser (Playwright), screen & mouse (Windows-MCP), web fetch, or any MCP server.
+- **Plugin library (MCP):** 22 plugins with search and categories, installed in one click — web search, browser, screen & mouse, document reading, Wikipedia, calculator and more, plus any MCP server of your own. If a plugin needs Node.js or uv, the same button installs it.
 - **Scheduled tasks**, **projects** with instructions and files, **memory across chats**.
 - Qwen thinking levels (Off / Low / High / Extra High), Claude model picker, a custom name for the local model, themes, wallpapers, Russian and English UI.
 

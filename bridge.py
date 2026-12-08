@@ -1036,31 +1036,128 @@ def project_prompt() -> str:
 
 # ---- Плагины (MCP-серверы для локальной модели) ----------------------------------------
 
-PLUGIN_CATALOG = {
-    "browser": {
-        "name": "Браузер", "name_en": "Browser",
-        "desc": "Модель открывает сайты, читает страницы, нажимает кнопки и заполняет формы в отдельном окне браузера (Playwright MCP от Microsoft).",
-        "desc_en": "The model opens sites, reads pages, clicks and fills forms in a separate browser window (Microsoft Playwright MCP).",
-        "command": "npx", "args": ["-y", "@playwright/mcp@latest"] + (["--browser", "msedge"] if sys.platform == "win32" else []),
-        "needs": "Node.js", "install": "winget install OpenJS.NodeJS.LTS" if sys.platform == "win32" else "https://nodejs.org",
-        "home": "https://github.com/microsoft/playwright-mcp"},
-    "windows": {
-        "name": "Экран и Windows", "name_en": "Screen & Windows",
-        "desc": "Видит, что на экране (через дерево элементов окон), двигает мышь, нажимает, печатает, запускает программы (Windows-MCP). Работает с вашим курсором: отдельного курсора в Windows не бывает.",
-        "desc_en": "Reads what is on screen (window element tree), moves the mouse, clicks, types and launches apps (Windows-MCP). Uses your cursor: Windows has only one.",
-        "command": "uvx", "args": ["windows-mcp", "serve"],
-        "needs": "uv", "install": "winget install astral-sh.uv" if sys.platform == "win32" else "curl -LsSf https://astral.sh/uv/install.sh | sh",
-        "home": "https://github.com/CursorTouch/Windows-MCP"},
-    "fetch": {
-        "name": "Загрузка страниц", "name_en": "Web fetch",
-        "desc": "Быстро скачивает страницу по адресу и отдаёт текст, без запуска браузера (официальный MCP Fetch).",
-        "desc_en": "Downloads a page by URL and returns its text without a browser (official MCP Fetch).",
-        "command": "uvx", "args": ["mcp-server-fetch"],
-        "needs": "uv", "install": "winget install astral-sh.uv" if sys.platform == "win32" else "curl -LsSf https://astral.sh/uv/install.sh | sh",
-        "home": "https://github.com/modelcontextprotocol/servers/tree/main/src/fetch"},
+PREREQS = {
+    "node": {"name": "Node.js", "exe": "npx", "winget": "OpenJS.NodeJS.LTS", "brew": "node",
+             "manual": "https://nodejs.org"},
+    "uv": {"name": "uv", "exe": "uvx", "winget": "astral-sh.uv", "brew": "uv",
+           "manual": "curl -LsSf https://astral.sh/uv/install.sh | sh"},
 }
+
+
+def load_catalog() -> tuple[dict, dict]:
+    """Библиотека плагинов из plugins_catalog.json рядом с bridge.py (только подходящие для этой ОС)."""
+    try:
+        raw = json.loads((APP_DIR / "plugins_catalog.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {"categories": {}, "plugins": {}}
+    cats = raw.get("categories") or {}
+    out = {}
+    for pid, c in (raw.get("plugins") or {}).items():
+        if c.get("os") and sys.platform not in c["os"]:
+            continue
+        c = dict(c)
+        c["args"] = list(c.get("args") or []) + list(c.get(f"args_{sys.platform}") or [])
+        need = PREREQS.get(c.get("needs") or "")
+        c["needs_name"] = need["name"] if need else ""
+        if need:  # подсказка для ручной установки
+            c["install"] = (f"winget install {need['winget']}" if sys.platform == "win32" else
+                            f"brew install {need['brew']}" if sys.platform == "darwin" else need["manual"])
+        out[pid] = c
+    return out, cats
+
+
+PLUGIN_CATALOG, PLUGIN_CATEGORIES = load_catalog()
 PLUGIN_PROMPT_LIMIT = 3500
 PLUGIN_OUT_LIMIT = 6000
+
+
+def catalog_args(c: dict, values: dict) -> tuple[list, dict]:
+    """Подставляет значения полей из окна установки в аргументы и переменные окружения плагина."""
+    vals, env, extra = {}, {}, []
+    for fd in c.get("fields") or []:
+        v = str(values.get(fd["key"], "") or fd.get("default", "")).strip().strip('"')
+        if not v:
+            if fd.get("required"):
+                raise ValueError("заполните поле: " + fd["label"])
+            continue
+        if "\n" in v or len(v) > 500:
+            raise ValueError("слишком длинное значение: " + fd["label"])
+        if fd.get("kind") == "path" and not os.path.isdir(os.path.expanduser(v)):
+            raise ValueError("папка не найдена: " + v)
+        if fd.get("kind") == "file" and not os.path.isfile(os.path.expanduser(v)):
+            raise ValueError("файл не найден: " + v)
+        if fd.get("to") == "env":
+            env[fd["key"]] = v
+        elif fd.get("flag"):
+            extra += [fd["flag"], v]
+        else:
+            vals[fd["key"]] = os.path.expanduser(v) if fd.get("kind") in ("path", "file") else v
+    args = []
+    for x in c["args"]:
+        m = re.fullmatch(r"\{(\w+)\}", x)
+        if m:
+            if m.group(1) in vals:
+                args.append(vals[m.group(1)])
+        else:
+            args.append(x)
+    return args + extra, env
+
+
+PREREQ_STATE: dict[str, dict] = {}
+
+
+def _refresh_path() -> None:
+    """После установки программы обновляет PATH этого процесса из реестра Windows."""
+    if sys.platform != "win32":
+        return
+    import winreg
+    parts = []
+    for root, key in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+                      (winreg.HKEY_CURRENT_USER, "Environment")):
+        try:
+            with winreg.OpenKey(root, key) as k:
+                parts.append(os.path.expandvars(winreg.QueryValueEx(k, "Path")[0]))
+        except OSError:
+            pass
+    extra = [str(Path.home() / ".local" / "bin")]
+    os.environ["PATH"] = os.pathsep.join(p for p in parts + extra + [os.environ.get("PATH", "")] if p)
+
+
+def prereq_install(need: str) -> None:
+    """Ставит Node.js или uv в фоне (winget на Windows, brew на macOS)."""
+    import shutil
+    info = PREREQS.get(need)
+    if not info:
+        raise ValueError("неизвестная программа")
+    if PREREQ_STATE.get(need, {}).get("state") == "running":
+        return
+    if sys.platform == "win32" and shutil.which("winget"):
+        cmd = ["winget", "install", "--id", info["winget"], "-e", "--silent",
+               "--accept-source-agreements", "--accept-package-agreements"]
+    elif sys.platform == "darwin" and shutil.which("brew"):
+        cmd = ["brew", "install", info["brew"]]
+    else:
+        raise ValueError("установите " + info["name"] + " вручную: " + info["manual"])
+    PREREQ_STATE[need] = {"state": "running", "log": ""}
+
+    def work():
+        try:
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+            r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               timeout=900, creationflags=flags)
+            _refresh_path()
+            ok = bool(shutil.which(info["exe"]))
+            tail = (r.stdout + r.stderr).strip().splitlines()[-6:]
+            PREREQ_STATE[need] = {"state": "done" if ok else "error", "log": "\n".join(tail)}
+            if ok:
+                PLUGINS.sync()
+                for pid, st in list(PLUGINS.state.items()):
+                    if st.get("status") == "error":
+                        PLUGINS.restart(pid)
+        except Exception as e:  # noqa: BLE001
+            PREREQ_STATE[need] = {"state": "error", "log": str(e)}
+
+    threading.Thread(target=work, daemon=True).start()
 
 
 def plugins_cfg() -> dict:
@@ -1079,9 +1176,10 @@ def plugin_save(pid: str | None, **f) -> str:
                 if preset in cfg:
                     raise ValueError("этот плагин уже добавлен")
                 c = PLUGIN_CATALOG[preset]
+                args, env = catalog_args(c, f.get("values") or {})
                 pid = preset
-                cfg[pid] = {"name": c["name"], "command": c["command"], "args": list(c["args"]), "env": {},
-                            "enabled": True, "confirm": "changing", "preset": preset}
+                cfg[pid] = {"name": c["name"], "command": c["command"], "args": args, "env": env,
+                            "enabled": True, "confirm": c.get("confirm", "changing"), "preset": preset}
             else:
                 name = " ".join(str(f.get("name", "")).split())[:60]
                 command = str(f.get("command", "")).strip()
@@ -2003,6 +2101,26 @@ select option{background:var(--bg1);color:var(--ink)}
 .tools{display:flex;flex-wrap:wrap;gap:6px}.tools span{font:11.5px "SF Mono",Consolas,monospace;background:var(--hover);border-radius:7px;padding:2px 7px;color:var(--ink2)}
 .tools span.ro{color:var(--ok)}
 .err{font-size:12.5px;color:var(--bad);white-space:pre-wrap}
+.ptabs{margin:14px 0 4px;align-self:flex-start}.ltool{display:flex;flex-direction:column;gap:10px;margin:6px 0 4px}
+.ltool .inp{width:100%;max-width:420px;padding:9px 13px}
+.cats{display:flex;flex-wrap:wrap;gap:6px}.cats button{border-radius:99px;padding:5px 13px;background:var(--hover);font-size:13px;color:var(--ink2)}
+.cats button.sel{background:var(--accent);color:var(--on-accent,#fff)}
+.lsec{font:600 15px var(--display);margin:14px 0 8px;color:var(--ink2)}
+.lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.lcard{border-radius:18px;padding:15px;display:flex;flex-direction:column;gap:8px;min-height:170px}
+.lhead{display:flex;align-items:center;gap:11px}.lhead b{font:600 15.5px var(--display);display:block}.lhead .sub{font-size:12px}
+.lhead .ico{flex:none;width:38px;height:38px;border-radius:11px;display:grid;place-items:center;background:color-mix(in srgb,var(--accent) 20%,transparent);color:var(--accent)}
+.lhead .ico svg{width:20px;height:20px}
+.ldesc{margin:0;font-size:13.5px;color:var(--ink2);line-height:1.45;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.tags{display:flex;flex-wrap:wrap;gap:5px}.tag{font-size:11.5px;border-radius:99px;padding:2px 8px;background:var(--hover);color:var(--ink2)}
+.tag.top{background:color-mix(in srgb,var(--accent) 22%,transparent);color:var(--ink)}.tag.key{background:rgba(255,214,10,.16)}.tag.heavy{background:rgba(255,69,58,.14)}
+.lfoot{display:flex;align-items:center;gap:8px;margin-top:auto;padding-top:4px}.lfoot a{font-size:12.5px;color:var(--ink3)}.lfoot a:hover{color:var(--accent)}
+.lfoot .sp{flex:1}.lfoot .done{font-size:13px;color:var(--ok);font-weight:600}
+.lempty{padding:28px;text-align:center;color:var(--ink2);border-radius:18px}
+details.custom{margin-top:16px}details.custom>summary{cursor:pointer;color:var(--ink2);font-size:13.5px;padding:6px 2px}
+#pmodal .dlg{max-width:480px}.pfld{display:flex;flex-direction:column;gap:5px;margin:12px 0}.pfld label{font-size:13px;color:var(--ink2)}
+.pfld a{font-size:12.5px;color:var(--accent)}.pfoot{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.perr{color:var(--bad);font-size:13px;min-height:1em}
 .hint{font-size:12.5px;color:var(--ink2);background:var(--hover);border-radius:12px;padding:9px 12px}
 .hint code{font-size:12px}
 .toggle{position:relative;width:42px;height:25px;border-radius:99px;background:var(--sel);padding:0;flex:none}
@@ -2108,6 +2226,7 @@ box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
 <section class="view" id="v_plugins"><div class="pane"><div class="pcol" id="plugCol"></div></div></section>
 <section class="view" id="v_memory"><div class="pane"><div class="pcol" id="memCol"></div></div></section>
 </main>
+<div class="modal" id="pmodal"><div class="dlg glass" role="dialog" aria-modal="true" aria-labelledby="pdT" id="pdlg"></div></div>
 <div class="modal" id="modal"><div class="dlg glass" role="dialog" aria-modal="true" aria-labelledby="dlgT">
 <h2 id="dlgT">Настройки<button class="ib" id="closeSet" aria-label="Закрыть" data-tip="Закрыть · Esc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button></h2>
 <div class="grp"><h3>Имя локальной модели</h3><p>Как зовут вашу модель в чате. Она будет так себя называть, а обращаться к ней можно через @имя.</p>
@@ -2141,7 +2260,7 @@ box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
 <div class="toast glass" id="toast"></div>
 <div class="dropmask" id="dropmask">Отпустите, чтобы прикрепить файл</div>
 <script>
-const EN={"Имя локальной модели":"Local model name","Как зовут вашу модель в чате. Она будет так себя называть, а обращаться к ней можно через @имя.":"What your model is called in the chat. It will use this name, and you can address it with @name.","Сбросить на «Q»":"Reset to “Q”","Имя сохранено":"Name saved","нет ответа: Claude отвечает сам только с API-ключом":"no answer: Claude replies on its own only with an API key","Запускается":"Starting for","Первый запуск скачивает плагин, это может занять пару минут.":"The first run downloads the plugin, this may take a couple of minutes.","Журнал плагина":"Plugin log","размышления: мало":"thinking: low","размышления: много":"thinking: high","размышления: максимум":"thinking: max"," (авто)": " (auto)", " КБ": " KB", "(новый": "(the new", "Claude ведёт обсуждение": "Claude leads the discussion", "Claude ведёт, {NAME} помогает и работает с вашим компьютером.": "Claude leads, {NAME} helps and works with your computer.", "{NAME} выполняет задачи по расписанию, пока на компьютере запущена Комната. Каждый запуск идёт в отдельном чате, команды и изменения всё равно ждут вашего подтверждения.": "{NAME} runs tasks on schedule while the Room is running on this computer. Each run goes to its own chat; commands and changes still wait for your approval.", "{NAME} покажет файлы": "{NAME} will list the files", "{NAME} посмотрит сам": "{NAME} will check by itself", "{NAME} — небольшая локальная модель и может ошибаться. Команды на компьютере выполняются только после вашего подтверждения.": "{NAME} is a small local model and can make mistakes. Commands on your computer run only after you approve them.", "· нет связи": "· offline", "· через Desktop": "· via Desktop", "Аврора": "Aurora", "Акцентный цвет": "Accent color", "Анимация обоев": "Wallpaper animation", "Аргументы": "Arguments", "Без проекта": "No project", "Без цвета": "No color", "Бирюзовый": "Teal", "В чате пока пусто": "The chat is empty", "Ваши инструкции": "Your instructions", "Ваши сообщения, кнопки и выделение.": "Your messages, buttons and highlights.", "Вкл": "On", "Включить задачу": "Enable task", "Включить память": "Enable memory", "Включить плагин": "Enable plugin", "Время": "Time", "Вс": "Sun", "Все действия": "All actions", "Все проекты": "All projects", "Вт": "Tue", "Вы": "You", "Выкл": "Off", "Выключен": "Off", "Выполнить": "Run", "Выполнить команду": "Run command", "Выполняется…": "Running…", "Голосовой ввод": "Voice input", "Голосовой ввод недоступен": "Voice input is unavailable", "Графит": "Graphite", "Дата": "Date", "Действует с API-ключом. Без него Claude отвечает из Claude Desktop, модель выбирается там.": "Applies with an API key. Without it Claude answers from Claude Desktop, where the model is chosen.", "Длина ответа": "Response length", "Длина ответа {NAME}": "{NAME} response length", "Добавить": "Add", "Добавить файл": "Add file", "Добавить факт, например: меня зовут Алекс, пишу на Python": "Add a fact, e.g.: my name is Alex, I code in Python", "Ещё не запускалась": "Not run yet", "Жёлтый": "Yellow", "Забыть": "Forget", "Забыть всё": "Forget everything", "Забыть всё? Это нельзя отменить.": "Forget everything? This can't be undone.", "Задач пока нет. Например: «каждый день в 9:00 — проверь свободное место на дисках».": "No tasks yet. For example: “every day at 9:00 — check free disk space”.", "Задача запущена": "Task started", "Задача сохранена": "Task saved", "Задачи": "Tasks", "Закат": "Sunset", "Закрыть": "Close", "Закрыть · Esc": "Close · Esc", "Записать файл": "Write file", "Запомнено": "Remembered", "Запомнить": "Remember", "Запомнить в памяти между чатами?": "Save to memory across chats?", "Запускается…": "Starting…", "Запустить сейчас": "Run now", "Затемнение картинки": "Image dimming", "Затемнение картинки:": "Image dimming:", "Зелёный": "Green", "Изменить": "Edit", "Изменить задачу": "Edit task", "Изменить сообщение": "Edit message", "Инструкции проекта": "Project instructions", "Инструкции сохранены": "Instructions saved", "Инструменты": "Tools", "Каждые": "Every", "Каждые N минут": "Every N minutes", "Каждый день": "Every day", "Каждый день в": "Every day at", "Каждый плагин добавляет описания инструментов в память {NAME}. При контексте 8192 подключайте 1–2 плагина или запускайте llama-server с": "Each plugin adds tool descriptions to {NAME}'s memory. With an 8192 context, enable 1–2 plugins or start llama-server with", "Как в системе": "System", "Картинка слишком большая для браузера": "The image is too large for the browser", "Каталог": "Catalog", "Команда": "Command", "Комната": "Room", "Копировать": "Copy", "Короткий разбор": "A short explanation", "Красный": "Red", "Крупный": "Large", "Кто выполняет": "Who runs it", "Лес": "Forest", "Максимум токенов на ответ без размышлений.": "Max tokens per answer without thinking.", "Мелкий": "Small", "Минут": "Minutes", "Модель Claude": "Claude model", "Название": "Name", "Название проекта": "Project name", "Название чата": "Chat name", "Например: проверь свободное место на дисках и предупреди, если меньше 20 ГБ": "E.g.: check free disk space and warn me if it's under 20 GB", "Например: это мой сайт на Next.js, отвечай с примерами кода": "E.g.: this is my Next.js site, answer with code examples", "Насколько панели прозрачные и сильно ли размыт фон под ними.": "How transparent the panels are and how much the background is blurred.", "Настройки": "Settings", "Не найдена команда": "Command not found:", "Не удалось открыть картинку": "Couldn't open the image", "Не удалось скопировать": "Couldn't copy", "Недавние": "Recent", "Нет доступа к микрофону": "No microphone access", "Ниже — точнее, выше — разнообразнее.": "Lower is more precise, higher is more varied.", "Новая задача": "New task", "Новый при каждом запуске": "New for each run", "Новый проект": "New project", "Новый чат": "New chat", "Новый чат в проекте": "New chat in project", "Нужен llama-server без флага": "Needs llama-server without the flag", "Нужно": "Requires", "Обои": "Wallpaper", "Обои установлены": "Wallpaper set", "Обоим": "Both", "Обсуждение": "Discussion", "Объясни, как работает MoE-модель": "Explain how an MoE model works", "Обычный": "Normal", "Один и тот же": "The same one", "Один раз": "Once", "Океан": "Ocean", "Оранжевый": "Orange", "Останавливаю": "Stopping", "Остановить": "Stop", "Остановить запись": "Stop recording", "Отклонить": "Decline", "Открыть чат": "Open chat", "Отменить": "Cancel", "Отправить": "Send", "Отправить · Enter": "Send · Enter", "Отправить заново": "Resend", "Отпустите, чтобы прикрепить файл": "Drop to attach the file", "Оформление сброшено": "Appearance reset", "Очень крупный": "Extra large", "Ошибка": "Error", "Память": "Memory", "Перегенерировать": "Regenerate", "Перезапустить": "Restart", "Переименовать": "Rename", "Переменные окружения (КЛЮЧ=значение, по одной на строку)": "Environment variables (KEY=value, one per line)", "Плагин": "Plugin", "Плагин добавлен": "Plugin added", "Плагин подключён, запускается": "Plugin added, starting", "Плагины": "Plugins", "Плагины дают {NAME} новые возможности: браузер, экран, загрузку страниц. Это MCP-серверы — тот же стандарт, что у Claude, так что подойдёт любой MCP-плагин.": "Plugins give {NAME} new abilities: a browser, the screen, page fetching. They are MCP servers — the same standard Claude uses, so any MCP plugin works.", "Плагины не подключены. Выберите из каталога ниже.": "No plugins yet. Pick one from the catalog below.", "Пн": "Mon", "По дням недели": "On weekdays", "Подключить": "Add", "Подтверждение": "Approval", "Поиск": "Search", "Поиск по чатам": "Search chats", "Пока ничего не запомнено.": "Nothing remembered yet.", "Показать панель": "Show sidebar", "Показывать": "Show", "Последний запуск": "Last run", "Посмотреть папку": "List folder", "Придумайте вдвоём план на неделю": "Plan my week together", "Прикрепить текстовый файл": "Attach a text file", "Прикрепить файл": "Attach file", "Проект": "Project", "Проект — это инструкции и файлы, которые Claude и {NAME} учитывают во всех его чатах.": "A project holds instructions and files that Claude and {NAME} use in all of its chats.", "Проектов пока нет.": "No projects yet.", "Проекты": "Projects", "Прозрачность стекла": "Glass transparency", "Прозрачность:": "Transparency:", "Прочитать файл": "Read file", "Пт": "Fri", "Работает": "Running", "Размер текста": "Text size", "Размытие": "Blur", "Размытие:": "Blur:", "Размышления": "Thinking", "Размышления Claude": "Claude thinking", "Размышления {NAME}": "{NAME} thinking", "Размышления в чате": "Thinking in chat", "Расписание": "Schedule", "Результат для {NAME}": "Result for {NAME}", "Реплик до": "Up to replies", "Роза": "Rose", "Розовый": "Pink", "Русский": "Русский", "Сб": "Sat", "Сбросить на авто": "Reset to auto", "Сбросить оформление": "Reset appearance", "Светлая": "Light", "Светлая, тёмная или как в системе.": "Light, dark or follow the system.", "Свой плагин (MCP)": "Custom plugin (MCP)", "Свой цвет": "Custom color", "Сворачиваемый блок с ходом мыслей у ответов.": "A collapsible block with the reasoning behind answers.", "Своя картинка": "Your image", "Сейчас идёт ответ. Нажмите «Стоп».": "An answer is in progress. Press Stop.", "Синий": "Blue", "Система": "System", "Сколько реплик подряд Claude и {NAME} могут сказать без вас.": "How many replies in a row Claude and {NAME} can make without you.", "Сколько свободного места на дисках?": "How much free disk space do I have?", "Скопировано": "Copied", "Скрывать": "Hide", "Скрыть панель": "Hide sidebar", "Сменить тему": "Change theme", "Сообщение": "Message", "Сообщения после этого будут удалены. Продолжить?": "Messages after this one will be deleted. Continue?", "Сохранено": "Saved", "Сохранить задачу": "Save task", "Спросите Claude и {NAME}…": "Ask Claude and {NAME}…", "Ср": "Wed", "Стекло": "Glass", "Текстовые файлы до 60 КБ. В память {NAME} попадёт около 6000 символов из всех файлов.": "Text files up to 60 KB. About 6000 characters from all files fit into {NAME}'s memory.", "Тема": "Theme", "Тема: авто": "Theme: auto", "Температура": "Temperature", "Температура {NAME}": "{NAME} temperature", "Температура:": "Temperature:", "Токенов:": "Tokens:", "Только изменения": "Changes only", "Тёмная": "Dark", "Удалить": "Delete", "Удалить задачу?": "Delete this task?", "Удалить плагин": "Remove plugin", "Удалить плагин?": "Remove this plugin?", "Удалить проект": "Delete project", "Удалить проект? Чаты останутся, но без проекта.": "Delete this project? Its chats stay, without a project.", "Удалить чат": "Delete chat", "Удалить чат?": "Delete chat?", "Удалить это сообщение?": "Delete this message?", "Укажите полный путь к программе.": "Enter the full path to the program.", "Установите": "Install", "Учитываются Claude и {NAME} в каждом ответе. Например: «обращайся на ты, отвечай кратко».": "Claude and {NAME} follow these in every answer. For example: “be casual, keep it short”.", "Файл слишком большой": "File is too large", "Файлов нет.": "No files.", "Файлы проекта": "Project files", "Фиолетовый": "Purple", "Фон под стеклом. Можно поставить свою картинку.": "The background behind the glass. You can use your own image.", "Чат": "Chat", "Чатов пока нет.": "No chats yet.", "Чаты проекта": "Project chats", "Чем выше уровень, тем умнее ответ на сложных задачах и тем дольше он идёт.": "Higher levels give smarter answers on hard tasks and take longer.", "Чем займёмся?": "What shall we do?", "Чт": "Thu", "Что Claude и {NAME} должны знать о вас и как отвечать": "What Claude and {NAME} should know about you and how to answer", "Что Claude и {NAME} помнят о вас между чатами. {NAME} сохраняет факты сам, когда вы о себе рассказываете или просите запомнить. Claude — через инструмент remember.": "What Claude and {NAME} remember about you across chats. {NAME} saves facts itself when you talk about yourself or ask it to remember. Claude uses the remember tool.", "Что лежит в папке Загрузки?": "What's in my Downloads folder?", "Что сделать": "What to do", "Экспорт в Markdown": "Export to Markdown", "Это не картинка": "That's not an image", "Это не текстовый файл": "That's not a text file", "Язык": "Language", "Язык интерфейса. Claude и {NAME} тоже будут отвечать на нём.": "Interface language. Claude and {NAME} will answer in it too.", "авто": "auto", "быстро": "fast", "ведущий": "lead", "всем": "everyone", "до 1.5K токенов": "up to 1.5K tokens", "до 4K токенов": "up to 4K tokens", "до 8K токенов": "up to 8K tokens", "думает…": "thinking…", "зелёные — только чтение, выполняются без вопросов": "green ones are read-only and run without asking", "и перезапустите Комнату.": "and restart the Room.", "мин": "min", "нужно ваше подтверждение": "needs your approval", "о плагине": "about", "печатает…": "typing…", "пишет…": "writing…", "поручение": "task", "результат": "result", "с": "s", "светлая": "light", "следующий запуск": "next run", "ток/с": "tok/s", "тёмная": "dark", "уже без него).": "start-llama.bat already omits it).", "файлов": "files", "чатов": "chats", "✓ Выполнено": "✓ Done", "✕ Отклонено": "✕ Declined", "＋ Своя картинка": "＋ Your image", "Новый чат · Ctrl+Shift+O": "New chat · Ctrl+Shift+O", "Тема: светлая": "Theme: light", "Тема: тёмная": "Theme: dark", "Готово": "Done", "готово": "done", "ждёт подтверждения": "waiting for approval", "ошибка": "error", "пропущено: Комната была выключена": "skipped: the Room was off", "Сейчас идёт ответ, подождите.": "An answer is in progress, please wait.", "Сейчас выполняется запланированная задача в другом чате, подождите.": "A scheduled task is running in another chat, please wait.", "нужны название и задание": "name and task are required", "это время уже прошло": "that time has already passed", "выберите дни недели": "choose the weekdays", "время в формате ЧЧ:ММ": "time must be HH:MM", "дата в формате ГГГГ-ММ-ДД": "date must be YYYY-MM-DD", "нужны название и команда": "name and command are required", "этот плагин уже добавлен": "this plugin is already added", "сейчас идёт другой ответ, попробуйте позже": "another answer is in progress, try later", "пустое сообщение": "empty message", "пустое название": "empty name", "пустая запись": "empty entry", "Off": "Off", "Low": "Low", "High": "High", "Extra High": "Extra High", "Medium": "Medium", "Голосовой ввод доступен в Chrome, Edge и Opera": "Voice input works in Chrome, Edge and Opera", "Перейти": "Go", "Без размышлений": "No thinking", "больше 48 КБ — не влезет в память {NAME}": "over 48 KB — won't fit in {NAME}'s memory", "Убрать файл": "Remove file"};
+const EN={"Рекомендуем":"Recommended","Нужен ключ":"Needs a key","Без ключа":"No key","Много инструментов":"Many tools","Установлен":"Installed","Установить":"Install","Подробнее":"Details","Для начала":"Good to start","Все плагины":"All plugins","Ничего не нашлось. Попробуйте другое слово или добавьте свой плагин ниже.":"Nothing found. Try another word or add your own plugin below.","Плагины не установлены.":"No plugins installed.","Открыть библиотеку":"Open the library","или вручную:":"or manually:","Каждый плагин добавляет описания инструментов в память {NAME}. Держите включёнными только нужные, особенно с пометкой «Много инструментов».":"Each plugin adds tool descriptions to {NAME}'s memory. Keep only the ones you need turned on, especially those marked “Many tools”.","Плагины дают {NAME} новые умения: поиск, браузер, экран, документы. Выберите нужные и установите одной кнопкой.":"Plugins give {NAME} new skills: search, a browser, the screen, documents. Pick what you need and install it with one click.","Библиотека":"Library","Установленные":"Installed","Поиск плагинов":"Search plugins","Все":"All","Нет нужного? Добавьте любой MCP-плагин вручную":"Missing something? Add any MCP plugin by hand","Ставлю":"Installing","установлен":"installed","Не удалось установить":"Couldn't install","Устанавливаю…":"Installing…","Плагин установлен, запускается":"Plugin installed, starting","Где взять ключ":"Get a key","Ключ хранится только на этом компьютере, в папке data.":"The key is stored only on this computer, in the data folder.","Заполните поле":"Fill in the field","Имя локальной модели":"Local model name","Как зовут вашу модель в чате. Она будет так себя называть, а обращаться к ней можно через @имя.":"What your model is called in the chat. It will use this name, and you can address it with @name.","Сбросить на «Q»":"Reset to “Q”","Имя сохранено":"Name saved","нет ответа: Claude отвечает сам только с API-ключом":"no answer: Claude replies on its own only with an API key","Запускается":"Starting for","Первый запуск скачивает плагин, это может занять пару минут.":"The first run downloads the plugin, this may take a couple of minutes.","Журнал плагина":"Plugin log","размышления: мало":"thinking: low","размышления: много":"thinking: high","размышления: максимум":"thinking: max"," (авто)": " (auto)", " КБ": " KB", "(новый": "(the new", "Claude ведёт обсуждение": "Claude leads the discussion", "Claude ведёт, {NAME} помогает и работает с вашим компьютером.": "Claude leads, {NAME} helps and works with your computer.", "{NAME} выполняет задачи по расписанию, пока на компьютере запущена Комната. Каждый запуск идёт в отдельном чате, команды и изменения всё равно ждут вашего подтверждения.": "{NAME} runs tasks on schedule while the Room is running on this computer. Each run goes to its own chat; commands and changes still wait for your approval.", "{NAME} покажет файлы": "{NAME} will list the files", "{NAME} посмотрит сам": "{NAME} will check by itself", "{NAME} — небольшая локальная модель и может ошибаться. Команды на компьютере выполняются только после вашего подтверждения.": "{NAME} is a small local model and can make mistakes. Commands on your computer run only after you approve them.", "· нет связи": "· offline", "· через Desktop": "· via Desktop", "Аврора": "Aurora", "Акцентный цвет": "Accent color", "Анимация обоев": "Wallpaper animation", "Аргументы": "Arguments", "Без проекта": "No project", "Без цвета": "No color", "Бирюзовый": "Teal", "В чате пока пусто": "The chat is empty", "Ваши инструкции": "Your instructions", "Ваши сообщения, кнопки и выделение.": "Your messages, buttons and highlights.", "Вкл": "On", "Включить задачу": "Enable task", "Включить память": "Enable memory", "Включить плагин": "Enable plugin", "Время": "Time", "Вс": "Sun", "Все действия": "All actions", "Все проекты": "All projects", "Вт": "Tue", "Вы": "You", "Выкл": "Off", "Выключен": "Off", "Выполнить": "Run", "Выполнить команду": "Run command", "Выполняется…": "Running…", "Голосовой ввод": "Voice input", "Голосовой ввод недоступен": "Voice input is unavailable", "Графит": "Graphite", "Дата": "Date", "Действует с API-ключом. Без него Claude отвечает из Claude Desktop, модель выбирается там.": "Applies with an API key. Without it Claude answers from Claude Desktop, where the model is chosen.", "Длина ответа": "Response length", "Длина ответа {NAME}": "{NAME} response length", "Добавить": "Add", "Добавить файл": "Add file", "Добавить факт, например: меня зовут Алекс, пишу на Python": "Add a fact, e.g.: my name is Alex, I code in Python", "Ещё не запускалась": "Not run yet", "Жёлтый": "Yellow", "Забыть": "Forget", "Забыть всё": "Forget everything", "Забыть всё? Это нельзя отменить.": "Forget everything? This can't be undone.", "Задач пока нет. Например: «каждый день в 9:00 — проверь свободное место на дисках».": "No tasks yet. For example: “every day at 9:00 — check free disk space”.", "Задача запущена": "Task started", "Задача сохранена": "Task saved", "Задачи": "Tasks", "Закат": "Sunset", "Закрыть": "Close", "Закрыть · Esc": "Close · Esc", "Записать файл": "Write file", "Запомнено": "Remembered", "Запомнить": "Remember", "Запомнить в памяти между чатами?": "Save to memory across chats?", "Запускается…": "Starting…", "Запустить сейчас": "Run now", "Затемнение картинки": "Image dimming", "Затемнение картинки:": "Image dimming:", "Зелёный": "Green", "Изменить": "Edit", "Изменить задачу": "Edit task", "Изменить сообщение": "Edit message", "Инструкции проекта": "Project instructions", "Инструкции сохранены": "Instructions saved", "Инструменты": "Tools", "Каждые": "Every", "Каждые N минут": "Every N minutes", "Каждый день": "Every day", "Каждый день в": "Every day at", "Каждый плагин добавляет описания инструментов в память {NAME}. При контексте 8192 подключайте 1–2 плагина или запускайте llama-server с": "Each plugin adds tool descriptions to {NAME}'s memory. With an 8192 context, enable 1–2 plugins or start llama-server with", "Как в системе": "System", "Картинка слишком большая для браузера": "The image is too large for the browser", "Каталог": "Catalog", "Команда": "Command", "Комната": "Room", "Копировать": "Copy", "Короткий разбор": "A short explanation", "Красный": "Red", "Крупный": "Large", "Кто выполняет": "Who runs it", "Лес": "Forest", "Максимум токенов на ответ без размышлений.": "Max tokens per answer without thinking.", "Мелкий": "Small", "Минут": "Minutes", "Модель Claude": "Claude model", "Название": "Name", "Название проекта": "Project name", "Название чата": "Chat name", "Например: проверь свободное место на дисках и предупреди, если меньше 20 ГБ": "E.g.: check free disk space and warn me if it's under 20 GB", "Например: это мой сайт на Next.js, отвечай с примерами кода": "E.g.: this is my Next.js site, answer with code examples", "Насколько панели прозрачные и сильно ли размыт фон под ними.": "How transparent the panels are and how much the background is blurred.", "Настройки": "Settings", "Не найдена команда": "Command not found:", "Не удалось открыть картинку": "Couldn't open the image", "Не удалось скопировать": "Couldn't copy", "Недавние": "Recent", "Нет доступа к микрофону": "No microphone access", "Ниже — точнее, выше — разнообразнее.": "Lower is more precise, higher is more varied.", "Новая задача": "New task", "Новый при каждом запуске": "New for each run", "Новый проект": "New project", "Новый чат": "New chat", "Новый чат в проекте": "New chat in project", "Нужен llama-server без флага": "Needs llama-server without the flag", "Нужно": "Requires", "Обои": "Wallpaper", "Обои установлены": "Wallpaper set", "Обоим": "Both", "Обсуждение": "Discussion", "Объясни, как работает MoE-модель": "Explain how an MoE model works", "Обычный": "Normal", "Один и тот же": "The same one", "Один раз": "Once", "Океан": "Ocean", "Оранжевый": "Orange", "Останавливаю": "Stopping", "Остановить": "Stop", "Остановить запись": "Stop recording", "Отклонить": "Decline", "Открыть чат": "Open chat", "Отменить": "Cancel", "Отправить": "Send", "Отправить · Enter": "Send · Enter", "Отправить заново": "Resend", "Отпустите, чтобы прикрепить файл": "Drop to attach the file", "Оформление сброшено": "Appearance reset", "Очень крупный": "Extra large", "Ошибка": "Error", "Память": "Memory", "Перегенерировать": "Regenerate", "Перезапустить": "Restart", "Переименовать": "Rename", "Переменные окружения (КЛЮЧ=значение, по одной на строку)": "Environment variables (KEY=value, one per line)", "Плагин": "Plugin", "Плагин добавлен": "Plugin added", "Плагин подключён, запускается": "Plugin added, starting", "Плагины": "Plugins", "Плагины дают {NAME} новые возможности: браузер, экран, загрузку страниц. Это MCP-серверы — тот же стандарт, что у Claude, так что подойдёт любой MCP-плагин.": "Plugins give {NAME} new abilities: a browser, the screen, page fetching. They are MCP servers — the same standard Claude uses, so any MCP plugin works.", "Плагины не подключены. Выберите из каталога ниже.": "No plugins yet. Pick one from the catalog below.", "Пн": "Mon", "По дням недели": "On weekdays", "Подключить": "Add", "Подтверждение": "Approval", "Поиск": "Search", "Поиск по чатам": "Search chats", "Пока ничего не запомнено.": "Nothing remembered yet.", "Показать панель": "Show sidebar", "Показывать": "Show", "Последний запуск": "Last run", "Посмотреть папку": "List folder", "Придумайте вдвоём план на неделю": "Plan my week together", "Прикрепить текстовый файл": "Attach a text file", "Прикрепить файл": "Attach file", "Проект": "Project", "Проект — это инструкции и файлы, которые Claude и {NAME} учитывают во всех его чатах.": "A project holds instructions and files that Claude and {NAME} use in all of its chats.", "Проектов пока нет.": "No projects yet.", "Проекты": "Projects", "Прозрачность стекла": "Glass transparency", "Прозрачность:": "Transparency:", "Прочитать файл": "Read file", "Пт": "Fri", "Работает": "Running", "Размер текста": "Text size", "Размытие": "Blur", "Размытие:": "Blur:", "Размышления": "Thinking", "Размышления Claude": "Claude thinking", "Размышления {NAME}": "{NAME} thinking", "Размышления в чате": "Thinking in chat", "Расписание": "Schedule", "Результат для {NAME}": "Result for {NAME}", "Реплик до": "Up to replies", "Роза": "Rose", "Розовый": "Pink", "Русский": "Русский", "Сб": "Sat", "Сбросить на авто": "Reset to auto", "Сбросить оформление": "Reset appearance", "Светлая": "Light", "Светлая, тёмная или как в системе.": "Light, dark or follow the system.", "Свой плагин (MCP)": "Custom plugin (MCP)", "Свой цвет": "Custom color", "Сворачиваемый блок с ходом мыслей у ответов.": "A collapsible block with the reasoning behind answers.", "Своя картинка": "Your image", "Сейчас идёт ответ. Нажмите «Стоп».": "An answer is in progress. Press Stop.", "Синий": "Blue", "Система": "System", "Сколько реплик подряд Claude и {NAME} могут сказать без вас.": "How many replies in a row Claude and {NAME} can make without you.", "Сколько свободного места на дисках?": "How much free disk space do I have?", "Скопировано": "Copied", "Скрывать": "Hide", "Скрыть панель": "Hide sidebar", "Сменить тему": "Change theme", "Сообщение": "Message", "Сообщения после этого будут удалены. Продолжить?": "Messages after this one will be deleted. Continue?", "Сохранено": "Saved", "Сохранить задачу": "Save task", "Спросите Claude и {NAME}…": "Ask Claude and {NAME}…", "Ср": "Wed", "Стекло": "Glass", "Текстовые файлы до 60 КБ. В память {NAME} попадёт около 6000 символов из всех файлов.": "Text files up to 60 KB. About 6000 characters from all files fit into {NAME}'s memory.", "Тема": "Theme", "Тема: авто": "Theme: auto", "Температура": "Temperature", "Температура {NAME}": "{NAME} temperature", "Температура:": "Temperature:", "Токенов:": "Tokens:", "Только изменения": "Changes only", "Тёмная": "Dark", "Удалить": "Delete", "Удалить задачу?": "Delete this task?", "Удалить плагин": "Remove plugin", "Удалить плагин?": "Remove this plugin?", "Удалить проект": "Delete project", "Удалить проект? Чаты останутся, но без проекта.": "Delete this project? Its chats stay, without a project.", "Удалить чат": "Delete chat", "Удалить чат?": "Delete chat?", "Удалить это сообщение?": "Delete this message?", "Укажите полный путь к программе.": "Enter the full path to the program.", "Установите": "Install", "Учитываются Claude и {NAME} в каждом ответе. Например: «обращайся на ты, отвечай кратко».": "Claude and {NAME} follow these in every answer. For example: “be casual, keep it short”.", "Файл слишком большой": "File is too large", "Файлов нет.": "No files.", "Файлы проекта": "Project files", "Фиолетовый": "Purple", "Фон под стеклом. Можно поставить свою картинку.": "The background behind the glass. You can use your own image.", "Чат": "Chat", "Чатов пока нет.": "No chats yet.", "Чаты проекта": "Project chats", "Чем выше уровень, тем умнее ответ на сложных задачах и тем дольше он идёт.": "Higher levels give smarter answers on hard tasks and take longer.", "Чем займёмся?": "What shall we do?", "Чт": "Thu", "Что Claude и {NAME} должны знать о вас и как отвечать": "What Claude and {NAME} should know about you and how to answer", "Что Claude и {NAME} помнят о вас между чатами. {NAME} сохраняет факты сам, когда вы о себе рассказываете или просите запомнить. Claude — через инструмент remember.": "What Claude and {NAME} remember about you across chats. {NAME} saves facts itself when you talk about yourself or ask it to remember. Claude uses the remember tool.", "Что лежит в папке Загрузки?": "What's in my Downloads folder?", "Что сделать": "What to do", "Экспорт в Markdown": "Export to Markdown", "Это не картинка": "That's not an image", "Это не текстовый файл": "That's not a text file", "Язык": "Language", "Язык интерфейса. Claude и {NAME} тоже будут отвечать на нём.": "Interface language. Claude and {NAME} will answer in it too.", "авто": "auto", "быстро": "fast", "ведущий": "lead", "всем": "everyone", "до 1.5K токенов": "up to 1.5K tokens", "до 4K токенов": "up to 4K tokens", "до 8K токенов": "up to 8K tokens", "думает…": "thinking…", "зелёные — только чтение, выполняются без вопросов": "green ones are read-only and run without asking", "и перезапустите Комнату.": "and restart the Room.", "мин": "min", "нужно ваше подтверждение": "needs your approval", "о плагине": "about", "печатает…": "typing…", "пишет…": "writing…", "поручение": "task", "результат": "result", "с": "s", "светлая": "light", "следующий запуск": "next run", "ток/с": "tok/s", "тёмная": "dark", "уже без него).": "start-llama.bat already omits it).", "файлов": "files", "чатов": "chats", "✓ Выполнено": "✓ Done", "✕ Отклонено": "✕ Declined", "＋ Своя картинка": "＋ Your image", "Новый чат · Ctrl+Shift+O": "New chat · Ctrl+Shift+O", "Тема: светлая": "Theme: light", "Тема: тёмная": "Theme: dark", "Готово": "Done", "готово": "done", "ждёт подтверждения": "waiting for approval", "ошибка": "error", "пропущено: Комната была выключена": "skipped: the Room was off", "Сейчас идёт ответ, подождите.": "An answer is in progress, please wait.", "Сейчас выполняется запланированная задача в другом чате, подождите.": "A scheduled task is running in another chat, please wait.", "нужны название и задание": "name and task are required", "это время уже прошло": "that time has already passed", "выберите дни недели": "choose the weekdays", "время в формате ЧЧ:ММ": "time must be HH:MM", "дата в формате ГГГГ-ММ-ДД": "date must be YYYY-MM-DD", "нужны название и команда": "name and command are required", "этот плагин уже добавлен": "this plugin is already added", "сейчас идёт другой ответ, попробуйте позже": "another answer is in progress, try later", "пустое сообщение": "empty message", "пустое название": "empty name", "пустая запись": "empty entry", "Off": "Off", "Low": "Low", "High": "High", "Extra High": "Extra High", "Medium": "Medium", "Голосовой ввод доступен в Chrome, Edge и Opera": "Voice input works in Chrome, Edge and Opera", "Перейти": "Go", "Без размышлений": "No thinking", "больше 48 КБ — не влезет в память {NAME}": "over 48 KB — won't fit in {NAME}'s memory", "Убрать файл": "Remove file"};
 let LANG="ru",NAME="Q";const INIT=()=>(NAME.trim()[0]||"Q").toUpperCase();
 const nm=s=>typeof s==="string"?s.replace(/\{NAME\}/g,NAME):s;
 const t=s=>nm(LANG==="en"&&typeof s==="string"?(EN[s]??s):s),tr=t;
@@ -2486,33 +2605,97 @@ let PLUG={plugins:[],catalog:{}};const STN={running:"Работает",starting:
 async function loadPlugins(){try{PLUG=await (await fetch("/api/plugins")).json()}catch(e){}renderPlugins();plugCount();
 if(VIEW==="plugins"&&PLUG.plugins.some(p=>p.status==="starting")){clearTimeout(loadPlugins.h);loadPlugins.h=setTimeout(loadPlugins,1500)}}
 function plugCount(){const n=PLUG.plugins.filter(p=>p.status==="running").length;$("plugCnt").textContent=n||""}
-function renderPlugins(){const c=$("plugCol"),en=LANG==="en";
-const inst=PLUG.plugins.map(p=>{const cat=PLUG.catalog[p.preset]||null;
-return '<div class="item glass" data-id="'+esc(p.id)+'"><div class="ihead">'+tog(p.enabled,t("Включить плагин"))+'<h3 data-notr>'+esc(cat?(en?cat.name_en:cat.name):p.name)+'</h3><span class="sub"><span class="stdot '+p.status+'"></span>'+t(STN[p.status]||p.status)+"</span>"+
+let PTAB=null,PQ="",PCAT="all";const PBUSY={};
+const CATIC={web:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+control:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+files:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+knowledge:'<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/>',
+dev:'<path d="m8 8-4 4 4 4M16 8l4 4-4 4"/>',
+apps:'<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>'};
+const catSvg=k=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+(CATIC[k]||CATIC.apps)+"</svg>";
+const L=(o,k)=>LANG==="en"&&o[k+"_en"]?o[k+"_en"]:o[k];
+function plugMatch(k,v){if(PCAT!=="all"&&v.cat!==PCAT)return false;if(!PQ)return true;
+const q=PQ.toLowerCase();return [k,v.name,v.name_en,v.desc,v.desc_en].some(x=>(x||"").toLowerCase().includes(q))}
+function libCard(k,v){const inst=PLUG.plugins.some(p=>p.id===k),cat=(PLUG.categories||{})[v.cat]||{name:""};
+const req=(v.fields||[]).some(f=>f.required&&f.kind==="secret"),tags=[];
+if(v.top)tags.push('<span class="tag top">'+t("Рекомендуем")+"</span>");
+tags.push(req?'<span class="tag key">'+t("Нужен ключ")+"</span>":'<span class="tag">'+t("Без ключа")+"</span>");
+if(v.needs_name)tags.push('<span class="tag" data-notr>'+esc(v.needs_name)+"</span>");
+if(v.os)tags.push('<span class="tag" data-notr>Windows</span>');
+if(v.heavy)tags.push('<span class="tag heavy">'+t("Много инструментов")+"</span>");
+const btn=inst?'<span class="done">✓ '+t("Установлен")+"</span>":PBUSY[k]?'<button type="button" class="btn pri" disabled>'+esc(PBUSY[k])+"</button>":
+'<button type="button" class="btn pri" data-inst="'+k+'">'+t("Установить")+"</button>";
+return '<div class="lcard glass"><div class="lhead"><span class="ico">'+catSvg(v.cat)+'</span><div><b data-notr>'+esc(L(v,"name"))+'</b><span class="sub" data-notr>'+esc(L(cat,"name")||"")+
+'</span></div></div><p class="ldesc" data-notr>'+esc(L(v,"desc"))+'</p><div class="tags">'+tags.join("")+'</div><div class="lfoot"><a href="'+esc(v.home)+'" target="_blank" rel="noopener">'+t("Подробнее")+'</a><span class="sp"></span>'+btn+"</div></div>"}
+function libGrid(){const ents=Object.entries(PLUG.catalog||{});let h="";
+if(!PQ&&PCAT==="all"){const top=ents.filter(([k,v])=>v.top);if(top.length)h+='<div class="lsec">'+t("Для начала")+'</div><div class="lgrid">'+top.map(([k,v])=>libCard(k,v)).join("")+'</div><div class="lsec">'+t("Все плагины")+"</div>"}
+const list=ents.filter(([k,v])=>plugMatch(k,v)&&(PQ||PCAT!=="all"||!v.top));
+h+=list.length?'<div class="lgrid">'+list.map(([k,v])=>libCard(k,v)).join("")+"</div>":(PQ||PCAT!=="all"?'<div class="lempty glass">'+t("Ничего не нашлось. Попробуйте другое слово или добавьте свой плагин ниже.")+"</div>":"");
+return h}
+function instList(){const en=LANG==="en";if(!PLUG.plugins.length)return '<div class="lempty glass">'+t("Плагины не установлены.")+' <button type="button" class="btn pri" id="goLib">'+t("Открыть библиотеку")+"</button></div>";
+return PLUG.plugins.map(p=>{const cat=PLUG.catalog[p.preset]||null;
+return '<div class="item glass" data-id="'+esc(p.id)+'"><div class="ihead">'+tog(p.enabled,t("Включить плагин"))+'<h3 data-notr>'+esc(cat?L(cat,"name"):p.name)+'</h3><span class="sub"><span class="stdot '+p.status+'"></span>'+t(STN[p.status]||p.status)+"</span>"+
 ib("regen","Перезапустить")+ib("del","Удалить плагин")+'</div><div class="mono">'+esc([p.command].concat(p.args).join(" "))+"</div>"+
-(!p.found?'<div class="hint">'+t("Не найдена команда")+" <code>"+esc(p.command)+"</code>. "+(cat?t("Установите")+" "+esc(cat.needs)+": <code>"+esc(cat.install)+"</code> "+t("и перезапустите Комнату."):t("Укажите полный путь к программе."))+"</div>":"")+
+(!p.found?'<div class="hint">'+t("Не найдена команда")+" <code>"+esc(p.command)+"</code>. "+(cat&&cat.needs?(PBUSY["need:"+cat.needs]?esc(PBUSY["need:"+cat.needs]):'<button type="button" class="btn pri" data-need="'+cat.needs+'">'+t("Установить")+" "+esc(cat.needs_name)+"</button> "+t("или вручную:")+" <code>"+esc(cat.install||"")+"</code>"):t("Укажите полный путь к программе."))+"</div>":"")+
 (p.status==="error"?'<div class="err" data-notr>'+esc(p.error)+"</div>":"")+
 (p.status==="starting"&&p.secs>5?'<div class="hint">'+t("Запускается")+" "+p.secs+" "+t("с")+". "+t("Первый запуск скачивает плагин, это может занять пару минут.")+"</div>":"")+
 (p.log&&p.log.length&&p.status!=="running"?'<details class="th"'+(p.status==="starting"?" open":"")+'><summary>'+t("Журнал плагина")+'</summary><div data-notr>'+esc(p.log.join("\n"))+"</div></details>":"")+
 (p.tools.length?'<div class="sub">'+t("Инструменты")+" ("+p.tools.length+"), "+t("зелёные — только чтение, выполняются без вопросов")+':</div><div class="tools">'+p.tools.map(x=>'<span class="'+(x.ro?"ro":"")+'" title="'+esc(x.desc)+'">'+esc(x.name)+"</span>").join("")+"</div>":"")+
-'<div class="row"><label>'+t("Подтверждение")+'</label><div class="seg" data-seg="confirm"><button data-v="changing" class="'+(p.confirm!=="all"?"sel":"")+'">'+t("Только изменения")+'</button><button data-v="all" class="'+(p.confirm==="all"?"sel":"")+'">'+t("Все действия")+"</button></div></div></div>"}).join("");
-const avail=Object.entries(PLUG.catalog).filter(([k])=>!PLUG.plugins.some(p=>p.id===k));
-c.innerHTML='<div class="vh"><h2>'+t("Плагины")+'</h2><p>'+t("Плагины дают {NAME} новые возможности: браузер, экран, загрузку страниц. Это MCP-серверы — тот же стандарт, что у Claude, так что подойдёт любой MCP-плагин.")+"</p></div>"+
-(inst||'<div class="emptyv glass item">'+t("Плагины не подключены. Выберите из каталога ниже.")+"</div>")+
-(avail.length?'<div class="vh" style="margin-top:12px"><h2 style="font-size:20px">'+t("Каталог")+'</h2></div><div class="grid2">'+avail.map(([k,v])=>'<div class="pcard glass"><b>'+esc(en?v.name_en:v.name)+'</b><span class="sub">'+esc(en?v.desc_en:v.desc)+
-'</span><span class="sub">'+t("Нужно")+": "+esc(v.needs)+' · <a href="'+esc(v.home)+'" target="_blank" rel="noopener" style="color:var(--accent)">'+t("о плагине")+'</a></span><div><button type="button" class="btn pri" data-add="'+k+'">'+t("Подключить")+"</button></div></div>").join("")+"</div>":"")+
-'<div class="item glass" style="margin-top:12px"><div class="ihead"><h3>'+t("Свой плагин (MCP)")+'</h3></div><div class="frow"><div class="fld">'+t("Название")+'<input id="cpName" placeholder="github"></div>'+
+'<div class="row"><label>'+t("Подтверждение")+'</label><div class="seg" data-seg="confirm"><button data-v="changing" class="'+(p.confirm!=="all"?"sel":"")+'">'+t("Только изменения")+'</button><button data-v="all" class="'+(p.confirm==="all"?"sel":"")+'">'+t("Все действия")+"</button></div></div></div>"}).join("")+
+'<div class="hint">'+t("Каждый плагин добавляет описания инструментов в память {NAME}. Держите включёнными только нужные, особенно с пометкой «Много инструментов».")+"</div>"}
+function renderPlugins(){const c=$("plugCol");if(PTAB===null)PTAB=PLUG.plugins.length?"inst":"lib";
+const foc=document.activeElement&&document.activeElement.id==="pSearch",sel=foc?$("pSearch").selectionStart:0,
+cats=Object.entries(PLUG.categories||{}).filter(([k])=>Object.values(PLUG.catalog||{}).some(v=>v.cat===k)),n=PLUG.plugins.length;
+c.innerHTML='<div class="vh"><h2>'+t("Плагины")+'</h2><p>'+t("Плагины дают {NAME} новые умения: поиск, браузер, экран, документы. Выберите нужные и установите одной кнопкой.")+"</p></div>"+
+'<div class="seg ptabs" id="pTabs"><button data-v="lib" class="'+(PTAB==="lib"?"sel":"")+'">'+t("Библиотека")+'</button><button data-v="inst" class="'+(PTAB==="inst"?"sel":"")+'">'+t("Установленные")+(n?" · "+n:"")+"</button></div>"+
+(PTAB==="lib"?'<div class="ltool"><input class="inp" id="pSearch" type="search" aria-label="'+t("Поиск плагинов")+'" placeholder="'+t("Поиск плагинов")+'" value="'+esc(PQ)+'">'+
+'<div class="cats" id="pCats"><button data-v="all" class="'+(PCAT==="all"?"sel":"")+'">'+t("Все")+"</button>"+cats.map(([k,v])=>'<button data-v="'+k+'" class="'+(PCAT===k?"sel":"")+'" data-notr>'+esc(L(v,"name"))+"</button>").join("")+"</div></div>"+
+'<div id="pGrid">'+libGrid()+"</div>"+
+'<details class="custom"><summary>'+t("Нет нужного? Добавьте любой MCP-плагин вручную")+'</summary><div class="item glass"><div class="frow"><div class="fld">'+t("Название")+'<input id="cpName" placeholder="github"></div>'+
 '<div class="fld">'+t("Команда")+'<input id="cpCmd" placeholder="npx"></div></div><div class="fld">'+t("Аргументы")+'<input id="cpArgs" placeholder="-y @modelcontextprotocol/server-github"></div>'+
 '<div class="fld">'+t("Переменные окружения (КЛЮЧ=значение, по одной на строку)")+'<textarea id="cpEnv" style="min-height:56px" placeholder="GITHUB_TOKEN=..."></textarea></div>'+
-'<div class="ihead"><span class="sp"></span><button type="button" class="btn pri" id="cpAdd">'+t("Добавить")+"</button></div></div>"+
-'<div class="hint">'+t("Каждый плагин добавляет описания инструментов в память {NAME}. При контексте 8192 подключайте 1–2 плагина или запускайте llama-server с")+" <code>-c 16384</code>.</div>";
+'<div class="ihead"><span class="sp"></span><button type="button" class="btn pri" id="cpAdd">'+t("Добавить")+"</button></div></div></details>":instList());
+c.querySelectorAll("#pTabs button").forEach(b=>b.onclick=()=>{PTAB=b.dataset.v;renderPlugins()});
+if(PTAB==="lib"){const si=$("pSearch");si.oninput=()=>{PQ=si.value.trim();$("pGrid").innerHTML=libGrid();bindLib()};
+if(foc){si.focus();si.setSelectionRange(sel,sel)}
+c.querySelectorAll("#pCats button").forEach(b=>b.onclick=()=>{PCAT=b.dataset.v;renderPlugins()});bindLib();
+$("cpAdd").onclick=async()=>{try{await api("/api/plugins/add",{name:$("cpName").value,command:$("cpCmd").value,args:$("cpArgs").value,env:$("cpEnv").value});toast(t("Плагин добавлен"));loadPlugins()}catch(e){}}}
+else{if($("goLib"))$("goLib").onclick=()=>{PTAB="lib";renderPlugins()};
 c.querySelectorAll(".item[data-id]").forEach(d=>{const id=d.dataset.id,p=PLUG.plugins.find(x=>x.id===id);
 d.querySelector(".toggle").onclick=async()=>{await api("/api/plugins/update",{id:id,enabled:!p.enabled});loadPlugins()};
 d.querySelector('[data-k="regen"]').onclick=async()=>{await api("/api/plugins/restart",{id:id});loadPlugins()};
 d.querySelector('[data-k="del"]').onclick=async()=>{if(!confirm(t("Удалить плагин?")))return;await api("/api/plugins/delete",{id:id});loadPlugins()};
 d.querySelectorAll('[data-seg="confirm"] button').forEach(b=>b.onclick=async()=>{await api("/api/plugins/update",{id:id,confirm:b.dataset.v});loadPlugins()})});
-c.querySelectorAll("[data-add]").forEach(b=>b.onclick=async()=>{b.disabled=true;try{await api("/api/plugins/add",{preset:b.dataset.add});toast(t("Плагин подключён, запускается"))}catch(e){}loadPlugins()});
-$("cpAdd").onclick=async()=>{try{await api("/api/plugins/add",{name:$("cpName").value,command:$("cpCmd").value,args:$("cpArgs").value,env:$("cpEnv").value});toast(t("Плагин добавлен"));loadPlugins()}catch(e){}}}
+c.querySelectorAll("[data-need]").forEach(b=>b.onclick=()=>ensureNeed(b.dataset.need).then(()=>loadPlugins()))}}
+function bindLib(){$("plugCol").querySelectorAll("[data-inst]").forEach(b=>b.onclick=()=>startInstall(b.dataset.inst))}
+function startInstall(k){const v=PLUG.catalog[k];if((v.fields||[]).length)plugDlg(k);else doInstall(k,{})}
+async function ensureNeed(need){if(PLUG.have&&PLUG.have[need])return true;const nm=need==="node"?"Node.js":"uv";
+PBUSY["need:"+need]=t("Ставлю")+" "+nm+"…";renderPlugins();
+try{await api("/api/plugins/prereq",{need:need})}catch(e){delete PBUSY["need:"+need];renderPlugins();return false}
+for(let i=0;i<450;i++){await new Promise(r=>setTimeout(r,2000));try{PLUG=await (await fetch("/api/plugins")).json()}catch(e){continue}
+const st=(PLUG.prereq||{})[need]||{};if(st.state==="done"){delete PBUSY["need:"+need];toast(nm+" "+t("установлен"));return true}
+if(st.state==="error"){delete PBUSY["need:"+need];renderPlugins();toast(t("Не удалось установить")+" "+nm);return false}}
+delete PBUSY["need:"+need];return false}
+async function doInstall(k,values){const v=PLUG.catalog[k];
+if(v.needs&&PLUG.have&&!PLUG.have[v.needs]){PBUSY[k]=t("Ставлю")+" "+v.needs_name+"…";renderPlugins();
+const ok=await ensureNeed(v.needs);if(!ok&&PLUG.platform!=="win32"&&PLUG.platform!=="darwin")toast(t("Установите")+" "+v.needs_name+": "+(v.install||""))}
+PBUSY[k]=t("Устанавливаю…");renderPlugins();
+try{await api("/api/plugins/add",{preset:k,values:values});toast(t("Плагин установлен, запускается"))}catch(e){delete PBUSY[k];renderPlugins();throw e}
+delete PBUSY[k];loadPlugins()}
+let pLast=null;function plugDlg(k){const v=PLUG.catalog[k],d=$("pdlg");pLast=document.activeElement;
+d.innerHTML='<h2 id="pdT" data-notr>'+esc(L(v,"name"))+'</h2><p class="sub" data-notr>'+esc(L(v,"desc"))+"</p>"+(v.fields||[]).map((f,i)=>
+'<div class="pfld"><label for="pf'+i+'" data-notr>'+esc(L(f,"label"))+(f.required?" *":"")+'</label><input class="inp" id="pf'+i+'" data-key="'+esc(f.key)+'" type="'+(f.kind==="secret"?"password":"text")+'" autocomplete="off" spellcheck="false" placeholder="'+esc(f.placeholder||f.default||"")+'">'+
+(f.link?'<a href="'+esc(f.link)+'" target="_blank" rel="noopener">'+t(f.kind==="secret"?"Где взять ключ":"Подробнее")+" ↗</a>":"")+"</div>").join("")+
+((v.fields||[]).some(f=>f.kind==="secret")?'<p class="sub">'+t("Ключ хранится только на этом компьютере, в папке data.")+"</p>":"")+
+'<div class="perr" id="pErr"></div><div class="pfoot"><button type="button" class="btn" id="pCancel">'+t("Отменить")+'</button><button type="button" class="btn pri" id="pOk">'+t("Установить")+"</button></div>";
+$("pmodal").classList.add("show");const f0=d.querySelector("input");(f0||$("pOk")).focus();
+$("pCancel").onclick=closePDlg;$("pmodal").onclick=e=>{if(e.target===$("pmodal"))closePDlg()};
+d.querySelectorAll("input").forEach(i=>i.onkeydown=e=>{if(e.key==="Enter")$("pOk").click()});
+$("pOk").onclick=async()=>{const vals={};d.querySelectorAll("input[data-key]").forEach(i=>vals[i.dataset.key]=i.value);
+const miss=(v.fields||[]).find(f=>f.required&&!(vals[f.key]||"").trim());if(miss){$("pErr").textContent=t("Заполните поле")+": "+L(miss,"label");return}
+$("pOk").disabled=true;try{closePDlg();await doInstall(k,vals)}catch(e){}}}
+function closePDlg(){$("pmodal").classList.remove("show");pLast&&pLast.focus&&pLast.focus()}
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("pmodal").classList.contains("show"))closePDlg()});
 /* --- memory --- */
 let MEM={items:[],enabled:true};const SRC={user:"Вы",local:"{NAME}",claude:"Claude"};
 async function loadMemory(){try{MEM=await (await fetch("/api/memory")).json()}catch(e){}renderMemory()}
@@ -2565,8 +2748,9 @@ class RoomHandler(BaseHTTPRequestHandler):
         for pid, c in plugins_cfg().items():
             info = PLUGINS.info(pid)
             out.append({"id": pid, **c, **info, "found": bool(shutil.which(c["command"]) or os.path.isfile(c["command"]))})
-        cat = {k: dict(v) for k, v in PLUGIN_CATALOG.items() if k != "windows" or sys.platform == "win32"}
-        return {"plugins": out, "catalog": cat}
+        have = {k: bool(shutil.which(v["exe"])) for k, v in PREREQS.items()}
+        return {"plugins": out, "catalog": PLUGIN_CATALOG, "categories": PLUGIN_CATEGORIES, "have": have,
+                "prereq": PREREQ_STATE, "platform": sys.platform}
 
     def _token_ok(self) -> bool:
         tok = _internal_token()
@@ -2623,7 +2807,8 @@ class RoomHandler(BaseHTTPRequestHandler):
         """Плагины, память, проекты, задачи. Возвращает ответ или None, если путь не отсюда."""
         g = lambda k, d="": body.get(k, d)  # noqa: E731
         if path == "/api/plugins/add":
-            pid = plugin_save(None, preset=g("preset") or None, name=g("name"), command=g("command"))
+            pid = plugin_save(None, preset=g("preset") or None, name=g("name"), command=g("command"),
+                              values=body.get("values") if isinstance(body.get("values"), dict) else {})
             if not g("preset"):
                 plugin_save(pid, args=g("args"), env=g("env"))
             PLUGINS.sync()
@@ -2635,6 +2820,9 @@ class RoomHandler(BaseHTTPRequestHandler):
             if any(k in f for k in ("args", "env", "command")):
                 PLUGINS.restart(pid) if plugins_cfg()[pid].get("enabled") else None
             PLUGINS.sync()
+            return {"ok": True}
+        if path == "/api/plugins/prereq":
+            prereq_install(str(g("need")))
             return {"ok": True}
         if path == "/api/plugins/restart":
             PLUGINS.restart(str(g("id")))
