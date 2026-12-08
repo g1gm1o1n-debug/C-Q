@@ -1,0 +1,7 @@
+config.bat
+config.sh
+__pycache__/
+*.pyc
+data/
+*.gguf
+.DS_Store
