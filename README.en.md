@@ -26,7 +26,7 @@ winget install Python.Python.3.12
 winget install llama.cpp
 pip install -U huggingface_hub
 hf download unsloth/Qwen4-35B-A3B-GGUF --include "UD-IQ3_XXS/*" --local-dir C:\models\qwen4
-git clone https://github.com/chotamegapon/c-and-q C:\c-and-q
+git clone https://github.com/g1gm1o1n-debug/C-Q C:\c-and-q
 ```
 
 | Your hardware | Folder to download (`--include`) |
